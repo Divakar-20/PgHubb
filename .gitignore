@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+node_modules/
+# dist/
+.netlify/
+# .gitignore
+*.csv
+rzp-key.csv
+
+scratch/
+scratch

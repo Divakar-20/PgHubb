@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>PgHub Official Tax Invoice & Check-in Pass</title>
+  <style>
+    body {
+      background: #e2e8f0;
+      margin: 0;
+      padding: 40px 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      display: flex;
+      justify-content: center;
+    }
+    .invoice-card {
+      background: #ffffff;
+      width: 794px; /* A4 width at 96dpi */
+      min-height: 1123px;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+      border-radius: 4px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .header-bar {
+      background: #1e1b4b;
+      padding: 24px 32px;
+      color: #ffffff;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 4px solid #eab308;
+    }
+    .brand-title {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+      margin: 0;
+    }
+    .brand-sub {
+      font-size: 13px;
+      color: #cbd5e1;
+      margin-top: 4px;
+    }
+    .brand-network {
+      font-size: 10.5px;
+      color: #94a3b8;
+      margin-top: 2px;
+    }
+    .meta-box {
+      text-align: right;
+    }
+    .meta-inv {
+      font-size: 13px;
+      font-weight: 700;
+      color: #ffffff;
+      letter-spacing: 0.5px;
+    }
+    .meta-date {
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-top: 3px;
+    }
+    .paid-badge {
+      display: inline-block;
+      margin-top: 6px;
+      background: #10b981;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 4px 14px;
+      border-radius: 4px;
+      letter-spacing: 0.5px;
+    }
+    .body-content {
+      padding: 24px 32px;
+      flex: 1;
+    }
+    .directive-banner {
+      background: #eef2ff;
+      border: 1px solid #c7d2fe;
+      border-radius: 6px;
+      padding: 12px 16px;
+      margin-bottom: 22px;
+    }
+    .directive-title {
+      color: #4338ca;
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .directive-text {
+      color: #1e293b;
+      font-size: 12.5px;
+      margin-top: 4px;
+      line-height: 1.4;
+    }
+    .dual-cards {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      margin-bottom: 22px;
+    }
+    .card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .card-header-res {
+      background: #4f46e5;
+      color: #ffffff;
+      padding: 8px 14px;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+    .card-header-pg {
+      background: #1e293b;
+      color: #ffffff;
+      padding: 8px 14px;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+    .card-body {
+      padding: 14px;
+    }
+    .field-row {
+      display: flex;
+      font-size: 12px;
+      margin-bottom: 8px;
+      line-height: 1.35;
+    }
+    .field-label {
+      width: 105px;
+      color: #64748b;
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+    .field-val {
+      color: #0f172a;
+      flex: 1;
+    }
+    .field-val.bold {
+      font-weight: 700;
+    }
+    .verified-pill {
+      margin-top: 10px;
+      background: #dcfce7;
+      color: #166534;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 4px;
+      display: inline-block;
+      text-align: center;
+    }
+    .fin-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 22px;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 1px solid #cbd5e1;
+    }
+    .fin-table th {
+      background: #1e293b;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 9px 14px;
+      text-align: left;
+    }
+    .fin-table th.right {
+      text-align: right;
+    }
+    .fin-table td {
+      padding: 10px 14px;
+      font-size: 12px;
+      border-bottom: 1px solid #e2e8f0;
+      color: #1e293b;
+    }
+    .fin-table tr:nth-child(even) td {
+      background: #f8fafc;
+    }
+    .fin-table td.right {
+      text-align: right;
+    }
+    .total-row td {
+      background: #eef2ff !important;
+      border-top: 2px solid #c7d2fe;
+      font-size: 14px;
+      font-weight: 800;
+      color: #1e1b4b;
+    }
+    .total-amount {
+      color: #4f46e5;
+      font-size: 16px;
+    }
+    .audit-box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 14px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 22px;
+    }
+    .audit-left h4 {
+      margin: 0 0 8px 0;
+      font-size: 12px;
+      font-weight: 800;
+      color: #0f172a;
+      letter-spacing: 0.5px;
+    }
+    .audit-stamp {
+      background: #ecfdf5;
+      border: 1.5px solid #10b981;
+      padding: 8px 16px;
+      border-radius: 6px;
+      text-align: center;
+    }
+    .stamp-title {
+      font-size: 11px;
+      font-weight: 800;
+      color: #10b981;
+      letter-spacing: 0.5px;
+    }
+    .stamp-sub {
+      font-size: 9px;
+      color: #166534;
+      margin-top: 2px;
+      font-weight: 600;
+    }
+    .footer-bar {
+      background: #f1f5f9;
+      padding: 16px 24px;
+      text-align: center;
+      border-top: 1px solid #e2e8f0;
+    }
+    .footer-head {
+      font-size: 12px;
+      font-weight: 700;
+      color: #475569;
+    }
+    .footer-sub {
+      font-size: 10.5px;
+      color: #94a3b8;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="invoice-card">
+    <div class="header-bar">
+      <div>
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <img src="imgg.jpeg" alt="PgHub logo" style="width: 44px; height: 44px; object-fit: cover; border-radius: 6px; background: #fff; padding: 2px;">
+          <div>
+            <h1 class="brand-title" style="line-height: 1;">PgHub</h1>
+          </div>
+        </div>
+        <div class="brand-sub">Official Booking Tax Invoice &amp; Check-in Pass</div>
+        <div class="brand-network">PgHub Verified Accommodations Network · Tamil Nadu, India · darkgenisisapex@gmail.com</div>
+      </div>
+      <div class="meta-box">
+        <div class="meta-inv">INVOICE: PGHUB-INV-2026-789210</div>
+        <div class="meta-date">Date: 24 Oct 2026</div>
+        <div><span class="paid-badge">PAID &amp; CONFIRMED</span></div>
+      </div>
+    </div>
+
+    <div class="body-content">
+      <div class="directive-banner">
+        <div class="directive-title">Official Resident Check-in Instruction:</div>
+        <div class="directive-text">Please present this digital pass along with Identity cards at the PG reception upon arrival.</div>
+      </div>
+
+      <div class="dual-cards">
+        <!-- Resident Card -->
+        <div class="card">
+          <div class="card-header-res">RESIDENT / OCCUPANT DETAILS</div>
+          <div class="card-body">
+            <div class="field-row">
+              <span class="field-label">Full Name:</span>
+              <span class="field-val bold">Arun Kumar Sundaram</span>
+            </div>
+            <div class="field-row">
+              <span class="field-label">Contact No:</span>
+              <span class="field-val bold">+91 98401 23456</span>
+            </div>
+            <div class="field-row">
+              <span class="field-label">Email Address:</span>
+              <span class="field-val">arun.kumar@gmail.com</span>
+            </div>
+            <div class="field-row">
+              <span class="field-label">Origin City:</span>
+              <span class="field-val bold">Madurai, Tamil Nadu</span>
+            </div>
+            <div class="field-row">
+              <span class="field-label">Purpose:</span>
+              <span class="field-val">Software Engineer at Tidel Park</span>
+            </div>
+            <div class="field-row">
+              <span class="field-label">Stay Reason:</span>
+              <span class="field-val">Relocation for Full-time IT Employment</span>
+            </div>
+            <div style="text-align: center;">
+              <span class="verified-pill">IDENTITY &amp; ADVANCE PAYMENT VERIFIED ONLINE</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- PG Property Card -->
+        <div class="card">
+          <div class="card-header-pg">ACCOMMODATION &amp; PG OWNER DETAILS</div>
+          <div class="card-body">
+            <div class="field-row">
+              <span class="field-label">Property Name:</span>
+              <span class="field-val bold">St. John's Executive Stay</span>
+            </div>
+            <div class="field-row">
+              <span class="field-label">Room Type:</span>
+              <span class="field-val bold">Single Room (AC, Attached Bath)</span>
+            </div>
+            <div class="field-row">
+              <span class="field-label">Locality / City:</span>
+              <span class="field-val">T. Nagar, Chennai, Tamil Nadu - 600017</span>
+            </div>
+            <div class="field-row">
+              <span class="field-label">PG Owner:</span>
+              <span class="field-val bold">K. Rajagopal (Property Manager)</span>
+            </div>
+            <div class="field-row">
+              <span class="field-label">Owner Contact:</span>
+              <span class="field-val">+91 94441 87654</span>
+            </div>
+            <div class="field-row">
+              <span class="field-label">Owner Email:</span>
+              <span class="field-val">owner1@pghub.com</span>
+            </div>
+            <!-- <div class="field-row">
+              <span class="field-label">Stay Period:</span>
+              <span class="field-val bold">24 Oct 2026 to 24 Nov 2026 (1 Month Initial Tenure)</span>
+            </div> -->
+            <div class="field-row">
+              <span class="field-label">House Rules:</span>
+              <span class="field-val">Gate closes at 10:30 PM. No loud music after 10 PM.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Financial Table -->
+      <table class="fin-table">
+        <thead>
+          <tr>
+            <th>ITEM / SERVICE DESCRIPTION</th>
+            <th>PERIOD</th>
+            <th class="right">UNIT RATE</th>
+            <th class="right">TOTAL AMOUNT</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>St. John's Executive Stay (Single Room)</strong></td>
+            <td>1 Month</td>
+            <td class="right">Rs. 9,500</td>
+            <td class="right"><strong>Rs. 9,500</strong></td>
+          </tr>
+          <tr class="total-row">
+            <td colspan="3">ONLINE ROOM BOOKING AMOUNT SETTLED:</td>
+            <td class="right"><span class="total-amount">Rs. 9,500</span></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- Payment & Security Settlement -->
+      <div class="audit-box">
+        <div class="audit-left">
+          <h4>PAYMENT &amp; TRANSACTION SETTLEMENT AUDIT</h4>
+          <div class="field-row" style="margin-bottom: 4px;">
+            <span class="field-label" style="width: 140px;">Payment Gateway:</span>
+            <span class="field-val">Razorpay Standard Secured Gateway (100% Encrypted)</span>
+          </div>
+          <div class="field-row" style="margin-bottom: 4px;">
+            <span class="field-label" style="width: 140px;">Razorpay Payment ID:</span>
+            <span class="field-val bold" style="color: #4f46e5;">rzp_live_8Fk9XqLm2026Pghub</span>
+          </div>
+          <div class="field-row" style="margin-bottom: 0;">
+            <span class="field-label" style="width: 140px;">Booking / Order ID:</span>
+            <span class="field-val">BK-789210</span>
+          </div>
+        </div>
+        <div class="audit-stamp">
+          <div class="stamp-title">DIGITALLY SIGNED</div>
+          <div class="stamp-sub">PgHub Systems Verified</div>
+          <div class="stamp-sub" style="color: #047857; font-weight: 700;">Zero Balance Due</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer-bar" style="background: linear-gradient(135deg, #fefce8, #f8fafc); border-top: 1.5px solid #fde68a; padding: 18px 24px; text-align: center;">
+      <div style="display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 8px;">
+        <img src="dga-logo.jpg" alt="Dark Genesis Apex Logo" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; border: 1.5px solid #d97706; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.08);">
+        <div style="text-align: left;">
+          <div style="color: #78350f; font-size: 13.5px; font-weight: 800; letter-spacing: 0.3px;">
+            Product of Dark Genesis Apex (DGA Tech)
+          </div>
+          <div style="color: #b45309; font-size: 11px; font-style: italic; font-family: Georgia, serif;">
+            &ldquo;A powerful new beginning that rises to the highest level.&rdquo;
+          </div>
+        </div>
+      </div>
+      <div class="footer-head" style="font-size: 11.5px; color: #475569;">PgHub Verified Accommodations Network &bull; support: DarkGenisisApex@gmail.com &bull; +91 9176287736</div>
+      <div class="footer-sub" style="font-size: 10px; color: #94a3b8; margin-top: 3px;">Official Digital Tax Invoice &amp; Check-in Pass &bull; Generated automatically by PgHub Enterprise Services.</div>
+    </div>
+  </div>
+
+</body>
+</html>

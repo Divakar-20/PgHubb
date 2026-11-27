@@ -1,0 +1,23 @@
+{
+  "name": "pghub",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "start": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "echo \"No test suite configured\"",
+    "check": "vite build"
+  },
+  "dependencies": {
+    "@netlify/functions": "^6.0.2",
+    "@supabase/supabase-js": "2.117.2",
+    "dotenv": "^18.0.8",
+    "jspdf": "^4.2.1",
+    "razorpay": "^2.9.8"
+  },
+  "devDependencies": {
+    "vite": "^6.4.1"
+  }
+}
