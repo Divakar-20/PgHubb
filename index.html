@@ -1,0 +1,2401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PgHub | Your Next Home — Verified PG Stays & Instant Room Booking</title>
+  <link rel="icon" type="image/jpeg" href="/pghub-logo.jpg">
+  <link rel="shortcut icon" type="image/jpeg" href="/pghub-logo.jpg">
+  <link rel="apple-touch-icon" href="/pghub-logo.jpg">
+  <link rel="canonical" href="https://pghub.dgatech.website/">
+  <link rel="privacy-policy" href="https://pghub.dgatech.website/privacy">
+  <meta name="theme-color" content="#6C5CE7">
+  <meta name="description" content="PgHub by Dark Genesis Apex — Discover verified Paying Guest (PG) accommodations across India with instant online room booking, official booking proof PDFs.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="PgHub">
+  <meta property="og:url" content="https://pghub.dgatech.website/">
+  <meta property="og:title" content="PgHub | Your Next Home — Verified PG Stays & Instant Room Booking">
+  <meta property="og:description" content="Explore verified PG listings, compare single & sharing room rents, pay securely , and download official room booking proof PDFs.">
+  <meta property="og:image" content="https://pghub.dgatech.website/pghub-logo.jpg">
+  <meta property="og:image:alt" content="PgHub Logo — Your Next Home">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="PgHub | Your Next Home — Verified PG Stays">
+  <meta name="twitter:description" content="Verified PG accommodations with zero brokerage, ₹0 platform fee, instant online booking, and downloadable owner booking proof.">
+  <meta name="twitter:image" content="https://pghub.dgatech.website/pghub-logo.jpg">
+  <!-- PGHUB_RUNTIME_CONFIG -->
+  <script>
+    window.__netlifyDrawerDisabled = true;
+    (function purgeNetlifyEarly() {
+      var selector = '[id*="netlify" i], [class*="netlify" i], iframe[src*="netlify" i], a[href*="netlify.com" i], netlify-drawer, [data-netlify-drawer], [data-netlify-deploy-id]';
+      var clean = function () {
+        document.querySelectorAll(selector).forEach(function (el) { el.remove(); });
+      };
+      if (typeof MutationObserver !== 'undefined') {
+        new MutationObserver(clean).observe(document.documentElement, { childList: true, subtree: true });
+      }
+      document.addEventListener('DOMContentLoaded', clean);
+    })();
+  </script>
+  <!-- Lucide Icons & jsPDF Engine -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Razorpay Standard Checkout SDK -->
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <style>
+    :root {
+      --primary: #4f46e5;
+      --primary-hover: #4338ca;
+      --primary-light: #eef2ff;
+      --accent: #d97706;
+      --accent-dark: #b45309;
+      --accent-light: #fffbeb;
+      --success: #059669;
+      --danger: #dc2626;
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --radius: 12px;
+      --shadow: 0 4px 12px -2px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.05);
+      --shadow-lg: 0 12px 28px -6px rgb(15 23 42 / 0.14);
+      --modal-z-index: 9000;
+      --acknowledge-z-index: 12000;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    
+    html, body { max-width: 100%; overflow-x: hidden; }
+    body { background-color: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+    .hidden {
+      display: none !important;
+      pointer-events: none !important;
+      visibility: hidden !important;
+    }
+    .modal-backdrop.hidden {
+      display: none !important;
+      pointer-events: none !important;
+      visibility: hidden !important;
+    }
+    [id*="netlify" i],
+    [class*="netlify" i],
+    #netlify-drawer,
+    [data-netlify-drawer],
+    .netlify-badge,
+    #netlify-feedback,
+    iframe[src*="netlify" i],
+    script[src*="netlify" i],
+    a[href*="netlify.com" i],
+    div[class*="netlify-drawer"],
+    [data-netlify-deploy-id],
+    netlify-drawer,
+    .netlify-feedback-drawer,
+    #netlify-identity-widget {
+      display: none !important;
+      visibility: hidden !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+      position: fixed !important;
+      top: -99999px !important;
+      left: -99999px !important;
+      width: 0 !important;
+      height: 0 !important;
+      z-index: -99999 !important;
+    }
+    .container { max-width: 1200px; margin: 0 auto; padding:  16px; width: 100%; }
+
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 10px 18px; font-weight: 600; font-size: 0.9rem; border-radius: 8px;
+      border: 1px solid transparent; cursor: pointer; transition: all 0.2s ease; white-space: nowrap;
+    }
+    .btn-primary { background: var(--primary); color: white; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-accent { background: var(--accent); color: white; }
+    .btn-accent:hover { filter: brightness(0.9); }
+    .btn-outline { border-color: var(--border); background: var(--surface); color: var(--text); }
+    .btn-outline:hover { background: #f1f5f9; }
+    .btn-danger { background: #fef2f2; color: var(--danger); border-color: #fecaca; }
+    .btn-danger:hover { background: #fee2e2; }
+    .btn-success { background: #ecfdf5; color: var(--success); border-color: #a7f3d0; }
+    .btn-sm { padding: 6px 12px; font-size: 0.825rem; }
+
+    /* Navbars & Header */
+    header { background: var(--surface); border-bottom: 1.5px solid #cbd5e1; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06); position: sticky; top: 0; z-index: 100; }
+    .header-content { height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand { display: flex; align-items: center; gap: 8px; text-decoration: none; font-size: 1.35rem; font-weight: 800; color: var(--primary); cursor: pointer; flex-shrink: 0; }
+    .brand-logo { display: block; height: 42px; width: auto; max-width: 220px; object-fit: contain; border-radius: 8px; background: #ffffff; padding: 2px; }
+    .brand-wordmark, .auth-brand-wordmark { letter-spacing: -0.04em; }
+    .auth-brand { display: inline-flex; align-items: center; gap: 9px; color: var(--primary); font-size: 1.35rem; font-weight: 800; }
+    .auth-brand-logo { display: block; height: 42px; width: auto; max-width: 200px; object-fit: contain; border-radius: 8px; }
+    
+    nav { display: flex; align-items: center; gap: 20px; overflow-x: auto; scrollbar-width: none; }
+    nav::-webkit-scrollbar { display: none; }
+    nav a { text-decoration: none; color: var(--muted); font-weight: 600; font-size: 0.9rem; cursor: pointer; position: relative; padding: 6px 0; white-space: nowrap; }
+    nav a:hover, nav a.active { color: var(--primary); }
+    nav a.active::after { content: ''; position: absolute; bottom: -2px; left: 0; right: 0; height: 3px; background: var(--primary); border-radius: 3px 3px 0 0; }
+
+    /* Admin Navigation Toolbar */
+    .admin-bar { background: #0f172a; color: white; padding: 16px 0; border-bottom: 2px solid var(--primary); }
+    .admin-nav { display: flex; gap: 12px; margin-top: 14px; overflow-x: auto; }
+    .admin-nav button { background: #e8eaee; color: #0d0d0e; border: none; padding: 8px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .admin-nav button.active { background: var(--primary); color: white; }
+
+    /* Badges */
+    .badge { padding: 5px 10px; border-radius: 9px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; display: inline-flex; align-items: center; gap: 4px; width: fit-content; letter-spacing: 0.02em; }
+    .badge-featured { background: linear-gradient(135deg, #d97706, #b45309); color: #ffffff; border: 1px solid #92400e; box-shadow: 0 2px 6px rgba(180, 83, 9, 0.35); }
+    .badge-success { background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; }
+    .badge-info { background: #e0e7ff; color: #3730a3; border: 1px solid #a5b4fc; }
+    .badge-danger { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    .notif-badge { background: var(--danger); color: white; font-size: 0.7rem; border-radius: 50%; padding: 2px 6px; margin-left: 4px; }
+
+    /* Layout Components */
+    /* section { padding: 28px 0 48px 0; }` */
+    .hero {
+      background: linear-gradient(135deg, #1e1b4b, #312e81);
+      color: white;
+      padding: 36px 28px;
+      border-radius: 16px;
+      margin-top: 16px;
+      box-shadow: var(--shadow-lg);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+    .hero-content { flex: 1 1 360px; min-width: 0; }
+    .hero-stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(112px, 1fr));
+      gap: 12px;
+      flex: 0 1 auto;
+    }
+    .hero-stat-card {
+      background: rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+      min-width: 112px;
+    }
+    .hero-stat-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.16);
+      color: #fcd34d;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .hero-stat-icon svg { width: 17px; height: 17px; }
+    .hero-stat-meta strong { display: block; font-size: 1.55rem; font-weight: 800; line-height: 1.1; color: #ffffff; }
+    .hero-stat-meta span { display: block; font-size: 0.76rem; color: #cbd5e1; font-weight: 600; margin-top: 2px; white-space: nowrap; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(285px, 100%), 1fr)); gap: 16px; margin-top: 16px; }
+    
+    .card { background: var(--surface); border: 1.5px solid #cbd5e1; border-radius: var(--radius); overflow: hidden; box-shadow: 0 4px 12px -2px rgba(15, 23, 42, 0.08); transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s; display: flex; flex-direction: column; position: relative; }
+    .card:hover { transform: translateY(-3px); border-color: #6366f1; box-shadow: 0 12px 24px -6px rgba(79, 70, 229, 0.16); }
+    .card-featured { border: 2.5px solid #d97706 !important; background: linear-gradient(180deg, #fffbeb 0%, #ffffff 38%); box-shadow: 0 10px 26px -4px rgba(180, 83, 9, 0.22), 0 0 0 3px rgba(245, 158, 11, 0.16); }
+    .card-featured:hover { border-color: #b45309 !important; box-shadow: 0 14px 30px -4px rgba(180, 83, 9, 0.30), 0 0 0 4px rgba(245, 158, 11, 0.22); }
+    
+    .admin-ws-bar { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 8px; background: #fffbeb; border: 1.5px solid #f59e0b; }
+    .admin-ws-label { font-size: 0.7rem; font-weight: 800; color: #92400e; white-space: nowrap; }
+    .admin-ws-btn { padding: 3px 8px; font-size: 0.72rem; font-weight: 700; border-radius: 6px; border: 1px solid #d97706; background: #ffffff; color: #92400e; cursor: pointer; }
+    .admin-ws-btn:hover { background: #fef3c7; }
+    .admin-ws-btn.active { background: #d97706; color: #ffffff; border-color: #b45309; }
+
+    /* Responsive Gallery Carousel inside Card */
+    .card-top-header { padding: 12px 14px 10px; background: linear-gradient(135deg, #eef2ff 0%, #f8fafc 100%); border-bottom: 1.5px solid #cbd5e1; }
+    .card-featured .card-top-header { background: linear-gradient(135deg, #fef3c7 0%, #fffbeb 100%); border-bottom: 1.5px solid #fcd34d; }
+    .card-top-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .card-top-header h3 { margin: 0; font-size: 1.04rem; color: #0f172a; font-weight: 800; line-height: 1.25; letter-spacing: -0.01em; }
+    .card-top-loc { margin-top: 4px; font-size: 0.78rem; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 8px; line-height: 1.3; width: 100%; }
+    .card-top-loc-text { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 1; text-align: left; }
+    .card-top-dist { margin-left: auto; flex-shrink: 0; white-space: nowrap; text-align: right; }
+    .card-spec-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .card-spec-pill { display: inline-flex; align-items: center; gap: 4px; background: #f8fafc; border: 1px solid #cbd5e1; color: #1e293b; border-radius: 6px; padding: 3px 7px; font-size: 0.7rem; font-weight: 700; line-height: 1.2; }
+    .card-spec-pill span { color: var(--muted); font-weight: 600; }
+    .card-img-wrap { position: relative; height: 148px; background: #0f172a; border-bottom: 1.5px solid #e2e8f0; overflow: hidden; }
+    .card-featured .card-img-wrap { border-bottom: 2.5px solid #f59e0b; }
+    .card-discount-ribbon { position: absolute; top: 18px; left: -34px; width: 138px; text-align: center; background: linear-gradient(135deg, #059669, #10b981); color: #fff; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.25px; padding: 4px 0; transform: rotate(-42deg); z-index: 6; box-shadow: 0 3px 8px rgba(5,150,105,0.38); pointer-events: none; line-height: 1.15; text-transform: uppercase; }
+    .card-img-slider { display: flex; width: 100%; height: 100%; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+    .card-img-slider::-webkit-scrollbar { display: none; }
+    .card-img-slider img { width: 100%; height: 100%; object-fit: cover; flex-shrink: 0; scroll-snap-align: start; }
+    
+    .card-like-btn { position: absolute; top: 8px; right: 8px; background: rgba(255,255,255,0.9); border: none; border-radius: 50%; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; cursor: pointer; z-index: 2; }
+    .gallery-nav { position: absolute; bottom: 58px;opacity: 0.5; width: 28px; height: 28px; border: none; border-radius: 50%; background: rgba(15, 23, 42, 0.78); color: white; display: flex; align-items: center; justify-content: center; cursor: pointer; z-index: 3; }
+    .gallery-nav:hover { background: rgba(15, 23, 42, 0.95); }
+    .gallery-nav.prev { left: 8px; }
+    .gallery-nav.next { right: 8px; }
+    .gallery-count { position: absolute;opacity: 0.4; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(15, 23, 42, 0.78); color: white; padding: 3px 8px; border-radius: 999px; font-size: 0.68rem; z-index: 3; }
+    .card-like-btn.active { color: var(--danger); background: #fff1f2; }
+    .card-like-btn.active svg { color: var(--danger); fill: var(--danger); stroke: var(--danger); }
+    .owner-page-header { background: linear-gradient(135deg, #172554, #1e3a8a); color: white; border-radius: 14px; padding: 22px 24px; margin-top: 16px; margin-bottom: 24px; box-shadow: var(--shadow-lg); display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .feedback-switcher { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    .feedback-switcher button.active { background: var(--primary); color: white; border-color: var(--primary); }
+
+    .card-body { padding: 12px 14px; flex-grow: 1; display: flex; flex-direction: column; }
+    .card-body h3 { font-size: 1rem; line-height: 1.25; margin-bottom: 2px; }
+    .card-review { font-size: 0.78rem; color: #334155; background: #f8fafc; padding: 6px 9px; border-radius: 6px; margin-top: 6px; border: 1px solid #cbd5e1; border-left: 3px solid var(--primary); line-height: 1.32; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .card-featured .card-review { background: #fef3c7; border-color: #fcd34d; border-left: 3px solid #b45309; color: #78350f; }
+    .card-price { font-size: 1.12rem; font-weight: 800; color: var(--primary); margin-top: auto; padding-top: 8px; }
+    .review-card { background: var(--surface); border: 1.5px solid #cbd5e1; border-left: 4px solid var(--primary); border-radius: var(--radius); padding: 18px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06); }
+    .rating-choices-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+    .rating-choice-btn { display: inline-flex; align-items: center; justify-content: center; gap: 3px; padding: 9px 4px; border: 1.5px solid #cbd5e1; border-radius: 8px; background: #ffffff; color: #1e293b; font-weight: 700; font-size: 0.84rem; cursor: pointer; transition: all 0.15s ease; }
+    .rating-choice-btn:hover { border-color: #d97706; background: #fffbeb; color: #92400e; }
+    .rating-choice-btn.active { border-color: #b45309; background: linear-gradient(135deg, #fef3c7, #fde68a); color: #78350f; box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.25); }
+    .rating-filter-btn { background: #ffffff; color: #1e293b; border: 1.5px solid #cbd5e1; font-weight: 600; }
+    .rating-filter-btn.active { background: var(--primary); color: #ffffff; border-color: var(--primary); }
+
+    /* Responsive Tables */
+    .table-container { background: var(--surface); border-radius: var(--radius); border: 1px solid var(--border); overflow-x: auto; margin-top: 16px; box-shadow: var(--shadow); }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.875rem; min-width: 650px; }
+    th { background: #f8fafc; padding: 12px 16px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); }
+    td { padding: 14px 16px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+
+    /* Modals */
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.7); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; z-index: var(--modal-z-index); padding: 16px; }
+    #modal-custom-alert { z-index: var(--acknowledge-z-index); }
+    .modal { background: var(--surface); width: 100%; max-width: 640px; border-radius: var(--radius); box-shadow: var(--shadow-lg); overflow: hidden; max-height: 90vh; display: flex; flex-direction: column; }
+    .modal-header { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+    .modal-body { padding: 20px; overflow-y: auto; }
+    .modal-footer { padding: 14px 20px; border-top: 1px solid var(--border); background: #f8fafc; display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+
+    /* Form Controls */
+    .form-group { margin-bottom: 14px; }
+    .form-group label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 6px; }
+    .form-control { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.9rem; outline: none; background: var(--surface); }
+    .form-control:focus { border-color: var(--primary); }
+    .password-field { position: relative; }
+    .password-field .form-control { padding-right: 44px; }
+    .password-toggle { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--muted); cursor: pointer; border-radius: 6px; }
+    .password-toggle:hover, .password-toggle:focus-visible { background: var(--primary-light); color: var(--primary); outline: none; }
+    .auth-page { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(360px, 0.95fr); background: #f8fafc; }
+    .auth-showcase { position: relative; display: flex; align-items: flex-end; padding: clamp(32px, 7vw, 88px); min-height: 100vh; overflow: hidden; color: white; background: linear-gradient(145deg, #172554 0%, #312e81 48%, #0f766e 100%); }
+    .auth-showcase::before, .auth-showcase::after { content: ''; position: absolute; border: 1px solid rgba(255,255,255,0.18); border-radius: 50%; transform: rotate(-18deg); }
+    .auth-showcase::before { width: 520px; height: 520px; right: -180px; top: -160px; box-shadow: 0 0 0 42px rgba(255,255,255,0.035), 0 0 0 84px rgba(255,255,255,0.035); }
+    .auth-showcase::after { width: 280px; height: 280px; left: -140px; bottom: 12%; background: rgba(245,158,11,0.16); }
+    .auth-showcase-content { position: relative; z-index: 1; max-width: 540px; }
+    .auth-kicker { display: inline-flex; align-items: center; gap: 8px; color: #fcd34d; font-size: 0.78rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+    .auth-showcase h1 { max-width: 520px; margin-top: 18px; font-size: clamp(2.5rem, 5vw, 5rem); line-height: 0.98; letter-spacing: -0.04em; }
+    .auth-showcase p { max-width: 460px; margin-top: 22px; color: #c7d2fe; font-size: 1.05rem; line-height: 1.65; }
+    .auth-panel { display: flex; align-items: center; justify-content: center; padding: 32px; background: #fff; }
+    .auth-card { width: min(100%, 410px); }
+    .auth-brand { display: inline-flex; align-items: center; gap: 9px; color: var(--primary); font-size: 1.35rem; font-weight: 800; }
+    .auth-card h2 { margin-top: 42px; font-size: 2rem; letter-spacing: -0.03em; }
+    .auth-card-subtitle { margin-top: 8px; color: var(--muted); line-height: 1.5; }
+    .google-btn { width: 100%; margin-top: 24px; border-color: #cbd5e1; background: #fff; color: #1e293b; }
+    .google-btn:hover { border-color: #94a3b8; background: #f8fafc; }
+    .google-btn:disabled { opacity: 0.72; cursor: not-allowed; }
+    .google-btn[aria-busy="true"] { cursor: wait; }
+    .google-mark { width: 18px; height: 18px; display: inline-grid; place-items: center; color: #4285f4; font-size: 1rem; font-weight: 800; }
+    .auth-divider { display: flex; align-items: center; gap: 12px; margin: 24px 0 18px; color: #94a3b8; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; }
+    .auth-divider::before, .auth-divider::after { content: ''; height: 1px; flex: 1; background: var(--border); }
+    .auth-error { margin-top: 12px; padding: 10px 12px; border: 1px solid #fecaca; border-radius: 8px; background: #fef2f2; color: #b91c1c; font-size: 0.82rem; line-height: 1.4; }
+    .auth-note { margin-top: 20px; color: #94a3b8; font-size: 0.75rem; line-height: 1.5; text-align: center; }
+    @media (max-width: 820px) { .auth-page { display: block; } .auth-showcase { min-height: 38vh; padding: 34px 24px; } .auth-showcase h1 { font-size: 2.7rem; } .auth-showcase p { margin-top: 14px; font-size: 0.9rem; } .auth-panel { min-height: 62vh; padding: 28px 20px 44px; } .auth-card h2 { margin-top: 28px; } }
+    .contact-list { display: grid; gap: 6px; margin-top: 8px; }
+    .contact-list a { color: var(--primary); font-weight: 600; text-decoration: none; }
+    .contact-list a:hover { text-decoration: underline; }
+    .auth-submit { width: 100%; }
+    .auth-terms { display: flex; align-items: flex-start; gap: 8px; margin-top: 16px; color: var(--muted); font-size: 0.8rem; line-height: 1.5; }
+    .auth-terms input { margin-top: 3px; flex: 0 0 auto; }
+    .auth-terms button { border: 0; padding: 0; background: none; color: var(--primary); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+    .auth-note a { color: var(--primary); font-weight: 700; }
+    .auth-browse-link { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 7px; margin-top: 16px; padding: 8px; border: 0; background: transparent; color: var(--muted); font-weight: 600; cursor: pointer; }
+    .auth-browse-link:hover { color: var(--primary); }
+    .owner-auth-form { margin-top: 22px; }
+
+    /* Perfect Z-Index Layering: ensures all modal overlays and details appear clearly above the page */
+    .modal-backdrop { z-index: 9000; }
+    #modal-login { z-index: 9000 !important; }
+    #modal-pg-details { z-index: 9000 !important; }
+    #modal-owner-add-pg { z-index: 9000 !important; }
+    #modal-booking { z-index: 9200 !important; }
+    #modal-payment-gateway { z-index: 9500 !important; }
+    #modal-admin-hide-reason { z-index: 9500 !important; }
+    #modal-owner-terms-agreement { z-index: 10000 !important; }
+    #modal-terms, #modal-privacy { z-index: 10000 !important; }
+    #modal-custom-alert { z-index: 12000 !important; }
+
+    /* Workspace Switcher Modal Styles */
+    .workspace-role-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 16px; }
+    .workspace-role-card { border: 2px solid var(--border); padding: 14px 10px; border-radius: 10px; cursor: pointer; text-align: center; transition: all 0.2s ease; background: var(--surface); user-select: none; }
+    .workspace-role-card:hover { border-color: var(--primary); background: var(--primary-light); transform: translateY(-2px); }
+    .workspace-role-card.selected { border-color: var(--primary); background: var(--primary-light); box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.2); }
+    .workspace-role-card .role-icon { width: 34px; height: 34px; margin: 0 auto 8px; display: flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 1rem; }
+    .workspace-role-card .role-name { font-weight: 700; font-size: 0.85rem; display: block; color: var(--text); }
+    .workspace-role-card .role-desc { font-size: 0.72rem; color: var(--muted); display: block; margin-top: 2px; }
+
+    /* Header Workspace Dev Switcher */
+    .header-dev-switcher { display: inline-flex; align-items: center; gap: 4px; background: #f1f5f9; padding: 3px 4px; border-radius: 8px; border: 1px solid var(--border); }
+    .header-dev-switcher button { padding: 4px 10px; border-radius: 6px; border: none; font-size: 0.76rem; font-weight: 600; cursor: pointer; background: transparent; color: var(--muted); transition: all 0.15s ease; }
+    .header-dev-switcher button.active, .header-dev-switcher button:hover { background: #fff; color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .header-dev-switcher button.active { font-weight: 700; color:black; }
+
+    /* STAR RATING VISIBILITY OVERHAUL */
+    .star-rating-box { display: flex; gap: 6px; align-items: center; margin-top: 6px; cursor: pointer; }
+    .star-svg { width: 26px; height: 26px; fill: #e2e8f0; stroke: #94a3b8; stroke-width: 1.5; transition: all 0.15s ease; }
+    .star-svg.active { fill: #f59e0b !important; stroke: #d97706 !important; transform: scale(1.1); filter: drop-shadow(0 2px 4px rgba(245, 158, 11, 0.3)); }
+    .display-stars { display: inline-flex; gap: 2px; color: #f59e0b; font-weight: bold; }
+
+    /* Multi-Image Upload Thumbnails */
+    .upload-thumb-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+    .upload-thumb { height: 60px; border-radius: 6px; object-fit: cover; border: 1px solid var(--border); width: 100%; }
+
+    /* Plan Selection Grid */
+    .plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 8px; }
+    .plan-card { cursor: pointer; user-select: none; border: 1px solid var(--border); padding: 10px; border-radius: 8px; cursor: pointer; text-align: center; transition: all 0.2s; background: var(--surface); }
+    .plan-card:hover, .plan-card.selected { border-color: var(--primary); background: var(--primary-light); }
+    .plan-card * { pointer-events: none; }
+    .plan-card.selected-plan { border-color: var(--primary) !important; background: #eef2ff !important; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.2) !important; }
+    .plan-card.selected-feat { border-color: #f59e0b !important; background: #fffbeb !important; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2) !important; }
+    .plan-card strong { display: block; font-size: 0.875rem; color: var(--text); }
+    .plan-card span { font-size: 0.75rem; color: var(--muted); }
+    .room-category-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+    .room-category-card { display: block; position: relative; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); cursor: pointer; }
+    .room-category-card:has(input:checked), .room-category-card:hover { border-color: var(--primary); background: var(--primary-light); }
+    .room-category-card:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .room-category-card input { accent-color: var(--primary); margin-right: 5px; }
+    .room-category-card strong, .room-category-card span { display: block; }
+    .room-category-card strong { font-size: 0.86rem; color: var(--text); }
+    .room-category-card span { margin-top: 4px; color: var(--muted); font-size: 0.74rem; line-height: 1.4; }
+    .listing-attributes { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+    .listing-attributes h4 { margin-bottom: 10px; }
+    .attribute-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .attribute-group { margin-bottom: 0; }
+    .attribute-group label { font-size: 0.8rem; }
+    .attribute-checks { display: flex; flex-wrap: wrap; gap: 6px; }
+    .attribute-check { display: inline-flex; align-items: center; gap: 5px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--muted); font-size: 0.78rem; cursor: pointer; }
+    .attribute-check:has(input:checked) { border-color: var(--primary); background: var(--primary-light); color: var(--primary); }
+    .attribute-check input { accent-color: var(--primary); }
+    .listing-tag-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+    .listing-tag { background: var(--primary-light); color: var(--primary); border: 1px solid #c7d2fe; padding: 2px 7px; border-radius: 999px; font-size: 0.68rem; font-weight: 600; }
+    @media (max-width: 520px) { .attribute-grid { grid-template-columns: 1fr; } }
+
+    /* Payment Gateway Tab Buttons */
+    .pg-method-tab { display: flex; gap: 6px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 8px; overflow-x: auto; }
+    .pg-method-btn { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border); background: #f8fafc; font-weight: 600; cursor: pointer; font-size: 0.8rem; white-space: nowrap; }
+    .pg-method-btn.active { background: var(--primary); color: white; border-color: var(--primary); }
+
+    .map-frame { width: 100%; height: 180px; border: 0; border-radius: 8px; margin-top: 8px; }
+    .listing-filter-bar { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); margin: 12px 0 22px; padding: 16px; }
+    .listing-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+    .listing-filter-field { display: flex; flex-direction: column; gap: 6px; }
+    .listing-filter-field label { font-size: 0.76rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .listing-filter-field select,
+    .listing-filter-field input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: #fff; font-size: 0.9rem; color: var(--text); }
+    .listing-filter-field select:focus,
+    .listing-filter-field input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,0.12); }
+    .listing-filter-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+    .listing-results-summary { margin-top: 8px; color: var(--muted); font-size: 0.82rem; }
+
+    /* Notifications List */
+    .notif-card { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--primary); padding: 14px; border-radius: 8px; margin-bottom: 10px; }
+    .notif-card.warning { border-left-color: var(--danger); background: #fef2f2; }
+
+    /* Footer */
+    .advertisement { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: center; margin: 12px auto 24px; padding: 22px 24px; border: 1px solid #b7d8d0; border-left: 5px solid #0f766e; background: linear-gradient(110deg, #e8f4ef, #f7fbf8 62%, #fff7e8); }
+    .advertisement-label { color: #0f766e; font-size: 0.72rem; font-weight: 800; text-transform: uppercase; }
+    .advertisement h2 { margin-top: 5px; font-size: 1.25rem; }
+    .advertisement p { margin-top: 5px; max-width: 680px; color: var(--muted); font-size: 0.9rem; line-height: 1.5; }
+    footer { background: #173b3a; color: white; margin-top: auto; padding: 30px 0 18px; border-top: 4px solid #d97706; }
+    .footer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 24px; margin-bottom: 24px; }
+    .footer-col h4 { font-size: 0.9rem; margin-bottom: 10px; color: #fcd34d; }
+    .footer-col ul { list-style: none; }
+    .footer-col li { margin-bottom: 6px; }
+    .footer-col a { color: #94a3b8; text-decoration: none; font-size: 0.85rem; }
+    .footer-col a:hover { color: white; }
+    .footer-col p { color: #cbd5d1; font-size: 0.825rem; line-height: 1.55; }
+    .footer-links { display: grid; gap: 8px; }
+    .footer-links a { width: fit-content; cursor: pointer; }
+    .footer-city-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .footer-city-list span { padding: 4px 7px; border: 1px solid #496765; border-radius: 4px; color: #d5e3df; font-size: 0.75rem; }
+    .footer-action { margin-top: 10px; border-color: #6b8580; background: transparent; color: white; }
+    .footer-action:hover { background: #28504b; }
+    @media (max-width: 900px) {
+      .footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .footer-brand-col { grid-column: 1 / -1; }
+      .advertisement { grid-template-columns: 1fr; padding: 18px; }
+      .advertisement .btn { width: fit-content; }
+      .feedback-page-grid { grid-template-columns: 1fr !important; gap: 18px !important; }
+      .feedback-submit-sticky { position: static !important; }
+    }
+
+    /* ==================== RESPONSIVE DESIGN & ALIGNMENTS ==================== */
+    .header-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; flex-wrap: wrap; }
+    
+    @media (max-width: 992px) {
+      .header-content { height: auto; min-height: 68px; padding: 12px 0; flex-wrap: wrap; gap: 12px; }
+      nav { order: 2; width: 100%; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+      .header-actions { order: 1; margin-left: auto; }
+      .admin-bar .container > div:first-child { flex-direction: column; align-items: flex-start; gap: 10px; }
+    }
+
+    @media (max-width: 768px) {
+      .brand { font-size: 1.15rem; flex-wrap: wrap; row-gap: 4px; max-width: 100%; }
+      .brand-logo { height: 36px; }
+      nav { gap: 14px; }
+      nav a { font-size: 0.825rem; }
+      .hero { flex-direction: column; align-items: stretch; padding: 22px 16px; border-radius: 12px; margin-top: 12px; gap: 18px; }
+      .hero-content { flex: none; }
+      .hero h1 { font-size: 1.4rem; line-height: 1.3; }
+      .hero p { font-size: 0.88rem; }
+      .hero-stats { width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .hero-stat-card { padding: 10px 8px; min-width: 0; align-items: center; text-align: center; }
+      .hero-stat-icon { width: 28px; height: 28px; }
+      .hero-stat-meta strong { font-size: 1.25rem; }
+      .hero-stat-meta span { font-size: 0.68rem; white-space: normal; line-height: 1.2; }
+      .grid { grid-template-columns: 1fr; gap: 16px; }
+      .upload-thumb-grid { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+      .modal-backdrop { padding: 10px; }
+      .modal { max-height: 92vh; max-height: 92dvh; width: 100%; border-radius: 12px; }
+      .modal-header { padding: 14px 16px; gap: 8px; }
+      .modal-header h3 { font-size: 1rem; }
+      .modal-body { padding: 16px; -webkit-overflow-scrolling: touch; }
+      .modal-footer { padding: 12px 16px; gap: 8px; }
+      .card-like-btn { width: 34px; height: 34px; }
+      .admin-nav { gap: 8px; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+      .admin-nav button { padding: 6px 12px; font-size: 0.78rem; }
+      .owner-page-header { flex-direction: column; align-items: flex-start; padding: 18px; gap: 12px; }
+      .card-body { padding: 14px; }
+      .card-img-wrap { height: 190px; }
+      .attribute-grid { grid-template-columns: 1fr; }
+      .room-category-grid { grid-template-columns: 1fr; }
+      .workspace-role-cards { grid-template-columns: 1fr; gap: 8px; }
+      .workspace-role-card { display: flex; align-items: center; gap: 12px; text-align: left; padding: 10px 14px; }
+      .workspace-role-card .role-icon { margin: 0; flex-shrink: 0; }
+      .workspace-role-card .role-desc { margin-top: 0; }
+      .table-container { margin-top: 12px; }
+      .table-container .btn { white-space: nowrap; }
+      .dga-tech-brand-banner { padding: 16px !important; gap: 14px !important; }
+      .dga-banner-right { text-align: left !important; align-items: flex-start !important; width: 100%; }
+    }
+
+    @media (max-width: 520px) {
+      .container { padding: 12px; }
+      .header-content { flex-direction: column; align-items: stretch; gap: 10px; }
+      .dga-header-badge { font-size: 0.62rem !important; padding: 2px 6px !important; margin-left: 2px !important; }
+      .header-actions { width: 100%; justify-content: space-between; }
+      #header-user-tag { width: 100%; max-width: 100% !important; justify-content: center; text-align: center; }
+      .header-dev-switcher { width: 100%; justify-content: space-between; margin-bottom: 4px; }
+      .header-dev-switcher button { flex: 1; text-align: center; padding: 5px 4px; font-size: 0.72rem; }
+      .header-actions > .btn { flex: 1; font-size: 0.76rem; padding: 8px 6px; text-align: center; white-space: nowrap; }
+      #header-notif-btn { flex: 0 0 auto !important; padding: 8px 10px !important; }
+      .notif-btn-label { display: none; }
+      .hero .btn { width: 100% !important; }
+      .btn { white-space: normal; text-align: center; }
+      .listing-filter-bar { padding: 12px; border-radius: 10px; }
+      .listing-filter-grid { grid-template-columns: 1fr; gap: 8px; }
+      .listing-filter-actions { justify-content: stretch; }
+      .listing-filter-actions .btn { flex: 1; text-align: center; }
+      .feedback-hero-banner { padding: 18px 16px !important; }
+      .feedback-score-box { width: 100%; min-width: 0 !important; }
+      .booking-two-col { grid-template-columns: 1fr !important; }
+      #listing-plan-cards, #featuring-plan-cards { grid-template-columns: 1fr !important; }
+      .modal-footer { flex-direction: column-reverse; }
+      .modal-footer .btn { width: 100%; }
+      .plan-grid { grid-template-columns: 1fr; }
+      .footer-grid { grid-template-columns: 1fr; gap: 18px; }
+    }
+  </style>
+
+<meta name="google-site-verification" content="dzhv-8bdltv0_B3stWg8BQdrm5oFk2zGSJCb9_vZ2fs" /><body>
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6402233670583296"
+     crossorigin="anonymous"></script>
+<meta name="google-adsense-account" content="ca-pub-6402233670583296">
+  
+</head>
+
+  <section id="auth-page" class="auth-page hidden" aria-labelledby="auth-page-title">
+    <aside class="auth-showcase">
+      <div class="auth-showcase-content">
+        <span class="auth-kicker"><i data-lucide="map-pin"></i> Find your place in Tamil Nadu</span>
+        <h1>Good stays start with feeling at home.</h1>
+        <p>Sign in to save places, keep your booking details together, and stay connected with the people managing your stay.</p>
+      </div>
+    </aside>
+    <div class="auth-panel">
+      <div class="auth-card" id="auth-resident-card">
+        <div class="auth-brand">
+          <img src="pghub-logo.jpg" alt="PgHub logo" class="auth-brand-logo">
+          <span class="auth-brand-wordmark">PgHub</span>
+        </div>
+        <h2 id="auth-page-title">Welcome back</h2>
+        <p class="auth-card-subtitle">Sign in or create your resident account to continue.</p>
+        <div style="display:flex; gap:0; margin: 10px 0 14px; border:1px solid var(--border); border-radius:8px; overflow:hidden;">
+          <button type="button" id="tab-res-login" onclick="toggleResidentAuthMode('login')" style="flex:1; padding:8px; font-weight:700; font-size:0.84rem; background:var(--primary); color:#fff; border:none; cursor:pointer;">Sign In</button>
+          <button type="button" id="tab-res-register" onclick="toggleResidentAuthMode('register')" style="flex:1; padding:8px; font-weight:700; font-size:0.84rem; background:var(--surface); color:var(--text); border:none; cursor:pointer; border-left:1px solid var(--border);">Create Account</button>
+        </div>
+        <input type="hidden" id="resident-auth-mode" value="login">
+        <button id="auth-google-button" class="btn google-btn" type="button" onclick="signInWithGoogle()"><span class="google-mark" aria-hidden="true">G</span> <span id="auth-google-button-label">Continue with Google</span></button>
+        <div class="auth-divider"><span>or continue with email</span></div>
+        <div class="form-group auth-identifier-group">
+          <label id="auth-identifier-label" for="auth-identifier">Email address</label>
+          <input id="auth-identifier" class="form-control" type="email" autocomplete="email" placeholder="DarkGenisisApex@gmail.com" required>
+        </div>
+        <div class="form-group" style="margin-top: 8px;">
+          <label for="auth-password">Password</label>
+          <input id="auth-password" class="form-control" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+        </div>
+        <button id="auth-signin-btn" class="btn btn-primary auth-submit" type="button" onclick="handleResidentEmailPasswordLogin()" style="margin-top: 6px;">Sign in</button>
+        <div class="auth-terms">
+          <input type="checkbox" id="resident-terms-accepted" onchange="recordTermsAcceptance('resident', 'resident-terms-accepted')" required>
+          <label for="resident-terms-accepted">I agree to the <button type="button" onclick="openTermsModal('resident')">Resident Terms and Conditions</button>.</label>
+        </div>
+        
+        <p id="auth-status" class="hidden" role="status" aria-live="polite"></p>
+        <p class="auth-note">By continuing, you agree to use PgHub respectfully. <a href="#" onclick="openLoginModal(); return false;">Sign in</a></p>
+        <button class="auth-browse-link" type="button" onclick="closeAuthPage()"><i data-lucide="arrow-left"></i> Continue browsing without signing in</button>
+      </div>
+      <div class="auth-card hidden" id="auth-owner-card">
+        <div class="auth-brand">
+          <img src="pghub-logo.jpg" alt="PgHub logo" class="auth-brand-logo">
+          <span class="auth-brand-wordmark">PgHub</span>
+        </div>
+        <h2 id="owner-auth-title">List your PG</h2>
+        <p class="auth-card-subtitle">Owner portal — register independently or sign in to manage your listings.</p>
+
+        <!-- Login / Register Tab Switcher -->
+        <div style="display:flex; gap:0; margin: 14px 0 0; border:1px solid var(--border); border-radius:8px; overflow:hidden;">
+          <button type="button" id="tab-owner-login" onclick="toggleOwnerAuthMode('login')" style="flex:1; padding:9px; font-weight:700; font-size:0.84rem; background:var(--primary); color:#fff; border:none; cursor:pointer;">Sign In</button>
+          <button type="button" id="tab-owner-register" onclick="toggleOwnerAuthMode('register')" style="flex:1; padding:9px; font-weight:700; font-size:0.84rem; background:var(--surface); color:var(--text); border:none; cursor:pointer; border-left:1px solid var(--border);">Register</button>
+        </div>
+
+        <input type="hidden" id="owner-auth-mode" value="login">
+
+        <button id="owner-google-button" class="btn google-btn" type="button" onclick="signInWithGoogle()" style="margin-top:14px;"><span class="google-mark" aria-hidden="true">G</span> <span id="owner-google-button-label">Continue with Google</span></button>
+        <div class="auth-divider"><span>or use email &amp; password</span></div>
+
+        <form id="owner-login-form" class="owner-auth-form" onsubmit="handleOwnerAuthSubmit(event)" novalidate>
+          <div class="form-group">
+            <label for="owner-login-email">Owner Email</label>
+            <input id="owner-login-email" class="form-control" type="email" autocomplete="email" placeholder="DarkGenisisApex@gmail.com" required>
+          </div>
+          <div class="form-group">
+            <label for="owner-login-pass" id="owner-pass-label">Password</label>
+            <input id="owner-login-pass" class="form-control" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+          </div>
+          <div class="auth-terms" style="margin: 12px 0;">
+            <input type="checkbox" id="owner-terms-accepted" onchange="recordTermsAcceptance('owner', 'owner-terms-accepted')">
+            <label for="owner-terms-accepted">I agree to the <button type="button" onclick="openTermsModal('owner')">PG Owner Terms and Conditions</button>.</label>
+          </div>
+          <button class="btn btn-primary auth-submit" type="submit" id="owner-auth-submit-btn" style="margin-top:4px;">Sign in to owner dashboard</button>
+        </form>
+
+        
+
+        <p class="auth-note" id="owner-auth-switch-link" style="margin-top:10px;">New owner? <a href="#" onclick="toggleOwnerAuthMode('register'); return false;">Create an owner account</a></p>
+        <p id="owner-auth-status" class="hidden" role="status" aria-live="polite" style="margin-top:6px; color:var(--danger); font-size:0.84rem;"></p>
+        <p class="auth-note">Resident? <a href="#" onclick="openAuthPage(); return false;">Resident sign in</a></p>
+        <button class="auth-browse-link" type="button" style="color: blue; text-decoration: underline;" onclick="closeAuthPage()"><i data-lucide="arrow-left"></i>  Continue browsing without signing in</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="modal-terms" class="modal-backdrop hidden" style="z-index: 10000;">
+    <div class="modal" style="max-width: 700px;">
+      <div class="modal-header">
+        <h3 id="terms-modal-title">PgHub Terms and Conditions</h3>
+        <button class="btn btn-outline btn-sm" type="button" onclick="closeTermsModal()" aria-label="Close terms">Close</button>
+      </div>
+      <div class="modal-body">
+        <p style="color: var(--muted); font-size: 0.85rem; margin-bottom: 16px;">Effective November 25, 2026. Operated by Dark Genesis Apex (DGA Tech). These Terms and Conditions govern your access to and use of the live PgHub accommodation platform across Tamil Nadu, India.</p>
+        <section id="terms-general-section" style="padding: 0 0 16px;">
+          <h4>1. General Platform Terms</h4>
+          <ul style="margin: 8px 0 0 20px; line-height: 1.6; color: var(--muted);">
+            <li>Provide accurate, truthful account information, safeguard your sign-in credentials, and do not impersonate any other person or property entity.</li>
+            <li>Keep all reviews, property photos, house rules, descriptions, and enquiries lawful, respectful, and factual.</li>
+            <li>PgHub (Dark Genesis Apex / DGA Tech) operates an online accommodation discovery and booking verification platform; direct stay obligations, tenancy terms, deposits, and on-site services are fulfilled by the respective PG owner or property manager.</li>
+            <li>Account sessions, confirmed booking records, notifications, and downloadable Online Room Booking Proof (PDF) passes are maintained per signed-in account through PgHub's platform services and active browser session storage.</li>
+          </ul>
+        </section>
+        <section id="terms-resident-section" style="padding: 0 0 16px;">
+          <h4>2. Residents &amp; Room Bookings</h4>
+          <ul style="margin: 8px 0 0 20px; line-height: 1.6; color: var(--muted);">
+            <li>Review property address, monthly rent, room category, included amenities, house rules, and owner contact details carefully before confirming an online booking.</li>
+            <li>Online room booking payments are processed via Razorpay Checkout. Upon payment completion, PgHub issues an official <strong>Online Room Booking Proof (PDF)</strong> showing room booking confirmation for presentation with Proof at PG check-in.</li>
+            <li>Security deposits, ongoing monthly rent renewals, notice periods, cancellations, and refund eligibility are governed by the property's listed house rules and direct written agreement with the PG owner.</li>
+            <li>Submit honest reviews based on genuine stay experiences and never share another person's confidential contact or identity information.</li>
+          </ul>
+        </section>
+        <section id="terms-owner-section" style="padding: 0 0 16px;">
+          <h4>3. PG Owners &amp; Property Listings</h4>
+          <ul style="margin: 8px 0 0 20px; line-height: 1.6; color: var(--muted);">
+            <li>List only Paying Guest accommodations that you legally own or are authorized to manage, keeping monthly rent, room availability, amenities, restrictions, and contact details accurate and current.</li>
+            <li>Upload genuine property photos and clearly disclose mandatory charges, gate timings, and house rules without misleading omissions.</li>
+            <li>Listing registration plans (Launch Offer: ₹9 for 1 month, ₹29 for 3 months, ₹59 for 6 months, ₹99 for 1 year) and optional Featured boosts (1 Month, 2 Months, or 3 Months) are payable online via Razorpay and reviewed by PgHub Admin prior to live publication.</li>
+            <li>Honour verified resident bookings accompanied by an official PgHub Online Room Booking Proof (PDF) and photo ID, and maintain lawful safety, hygiene, and resident agreement standards.</li>
+            <li>After a property is listed, owners may update property details (rent, amenities, photos, rules, and contact information) free of charge without additional listing fees; edited listings enter Pending Review status until re-approved by PgHub Admin.</li>
+            <li>PgHub may review, suspend, hide, or remove listings that appear inaccurate, unsafe, unverified, or non-compliant, notifying the registered owner through the Notification Center.</li>
+          </ul>
+        </section>
+        <section style="padding: 0;">
+          <h4>4. Support</h4>
+          <p style="margin-top: 6px; color: var(--muted); line-height: 1.6;"> For support, listing disputes, or billing queries, contact <a href="mailto:DarkGenisisApex@gmail.com">DarkGenisisApex@gmail.com</a> or call <strong style="color: var(--primary);"> +91 9176287736</strong>.</p>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-privacy" class="modal-backdrop hidden" style="z-index: 10000;">
+    <div class="modal" style="max-width: 700px;" role="dialog" aria-modal="true" aria-labelledby="privacy-modal-title">
+      <div class="modal-header">
+        <h3 id="privacy-modal-title">PgHub Privacy Policy</h3>
+        <button class="btn btn-outline btn-sm" type="button" onclick="closeModal('modal-privacy')" aria-label="Close privacy policy">Close</button>
+      </div>
+      <div class="modal-body">
+        <p style="color: var(--muted); font-size: 0.85rem; margin-bottom: 16px;">Effective November 25, 2026 &bull; Updated November 26, 2026. Published by Dark Genesis Apex (DGA Tech) for PgHub (<a href="https://pghub.dgatech.website" target="_blank" rel="noopener noreferrer">pghub.dgatech.website</a>). Full Policy URL: <a href="/privacy" target="_blank" rel="noopener noreferrer">/privacy</a>.</p>
+        <section style="padding: 0 0 16px;">
+          <h4>1. Information We Collect (Including Google Sign-In)</h4>
+          <ul style="margin: 8px 0 0 20px; line-height: 1.6; color: var(--muted);">
+            <li><strong>Account &amp; Google OAuth Authentication Data:</strong> Email address, display name, profile photo (if returned by Google <code>openid</code> / <code>email</code> / <code>profile</code> scopes), optional phone number, and role (Resident or PG Owner).</li>
+            <li><strong>Resident Check-In &amp; Booking Details:</strong> Full name, 10-digit mobile number, native city/hometown, stay purpose, and booking notes entered during room reservation.</li>
+            <li><strong>Property &amp; Community Data:</strong> PG property listings, uploaded room images, owner contact details, saved favourites, and published ratings/reviews.</li>
+            <li><strong>Payment References:</strong> Online booking (Room Rent with zero brokerage &amp; ₹0 platform fee) and listing payments are processed through Razorpay. PgHub records payment confirmation IDs and order references for audit and PDF proof generation, and never stores raw card numbers, CVVs, net-banking credentials, or UPI PINs.</li>
+          </ul>
+        </section>
+        <section style="padding: 0 0 16px;">
+          <h4>2. How Information Is Used &amp; Shared</h4>
+          <p style="margin-top: 6px; color: var(--muted); line-height: 1.6;">We use your data strictly to authenticate accounts, review and publish PG listings, connect residents with verified PG owners, verify Razorpay transactions, generate Official Online Booking Proof (PDF) passes, and send relevant account notifications. Booking check-in details are shared with the respective PG owner and PgHub administration to fulfill your reservation. Infrastructure providers (Netlify, Supabase, and Razorpay) process required request data securely under their service terms.</p>
+        </section>
+        <section style="padding: 0 0 16px;">
+          <h4>3. Data Security, Storage &amp; Retention</h4>
+          <p style="margin-top: 6px; color: var(--muted); line-height: 1.6;">Account data is isolated per authenticated email identity across PgHub's configured cloud database and active browser storage, and signing out immediately clears active account session views on the device. We retain account records as long as your account remains active, and completed Razorpay payment audit logs as required for accounting and legal record-keeping.</p>
+        </section>
+        <section style="padding: 0;">
+          <h4>4. Privacy &amp; Grievance Contact</h4>
+          <p style="margin-top: 6px; color: var(--muted);">Dark Genesis Apex (DGA Tech) · Email: <a href="mailto:DarkGenisisApex@gmail.com?subject=PgHub%20Privacy%20Request">DarkGenisisApex@gmail.com</a> · Phone: <a href="tel:+919176287736">+91 9176287736</a> · Tamil Nadu, India.</p>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== HEADER (USER & OWNER) ==================== -->
+  
+
+  <header id="app-header">
+    <div class="container header-content">
+      <div class="brand" onclick="switchPortal('user'); navigateUser('home');">
+        <img src="pghub-logo.jpg" alt="PgHub logo" class="brand-logo">
+        <span class="brand-wordmark">PgHub</span>
+        <span class="dga-header-badge" style="font-size: 0.68rem; color: #78350f; font-weight: 700; background: linear-gradient(135deg, #fffbeb, #fef3c7); padding: 3px 8px; border-radius: 8px; border: 1px solid #fde68a; display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; vertical-align: middle; box-shadow: 0 1px 3px rgba(0,0,0,0.06);">
+          <img src="dga-logo.jpg" alt="Dark Genesis Apex Logo" style="width: 18px; height: 18px; border-radius: 50%; object-fit: cover; border: 1px solid #f59e0b;">
+          <span>Dark Genesis Apex</span>
+        </span>
+      </div>
+      
+      <!-- User Portal Nav -->
+      <nav id="user-nav">
+        <a id="nav-home" class="active" onclick="navigateUser('home')">Home</a>
+        <a id="nav-listings" onclick="navigateUser('listings')">Listings</a>
+        <a id="nav-favourites" onclick="navigateUser('favourites')">Saved (<span id="fav-count">0</span>)</a>
+        <a id="nav-feedback" onclick="navigateUser('feedback')">Feedback</a>
+      </nav>
+
+      <!-- Owner Portal Nav -->
+      <nav id="owner-nav" class="hidden">
+        <a id="nav-owner-dash" class="active" onclick="navigateOwner('dash')">My Properties</a>
+        <!-- <a id="nav-owner-add" onclick="openOwnerAddPgFlow()">+ Add Property</a> -->
+        <a id="nav-owner-feedback" onclick="navigateOwner('feedback')">Feedback</a>
+      </nav>
+
+      <div class="header-actions">
+        <div id="admin-workspace-bar" class="admin-ws-bar hidden" aria-label="Admin workspace preview switcher">
+          <span class="admin-ws-label">Admin Switch:</span>
+          <button id="adm-ws-user" type="button" class="admin-ws-btn" onclick="switchAdminWorkspace('user')">User</button>
+          <button id="adm-ws-owner" type="button" class="admin-ws-btn" onclick="switchAdminWorkspace('owner')">Owner</button>
+          <button id="adm-ws-admin" type="button" class="admin-ws-btn active" onclick="switchAdminWorkspace('admin')">Admin</button>
+          <button id="adm-ws-exit" type="button" class="admin-ws-btn" style="border-color:#fca5a5; color:#b91c1c;" onclick="exitAdminWorkspace()">Exit</button>
+        </div>
+        <span id="header-user-tag" class="badge badge-info hidden" style="font-size: 0.72rem; padding: 4px 8px; max-width: 160px; overflow: hidden; text-overflow: ellipsis;"></span>
+        <button id="header-notif-btn" class="btn btn-outline btn-sm hidden" type="button" onclick="openNotificationsModal()" title="Notification Center" aria-label="Notification Center" style="position: relative; display: inline-flex; align-items: center; gap: 5px;">
+          <i data-lucide="bell" style="width: 15px; height: 15px;"></i>
+          <span class="notif-btn-label">Notifications</span>
+          <span id="header-notif-count" class="notif-badge hidden">0</span>
+        </button>
+        <button id="header-auth-btn" class="btn btn-primary btn-sm" onclick="handleHeaderAuthClick()">Sign in</button>
+        <button id="header-owner-btn" class="btn btn-accent btn-sm" onclick="handleHeaderOwnerClick()">List your PG +</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== DEDICATED ADMIN HEADER ==================== -->
+  <div id="admin-header" class="admin-bar hidden">
+    <div class="container">
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <img src="pghub-logo.jpg" alt="PgHub logo" style="width: 30px; height: 30px; border-radius: 7px; object-fit: contain; background: #fff; padding: 2px;">
+          <h2 style="color: white; font-size: 1.15rem;"><i data-lucide="shield-check"></i> Admin Workspace</h2>
+          <span style="font-size: 0.74rem; color: #fef3c7; background: rgba(217, 119, 6, 0.15); padding: 3px 10px; border-radius: 8px; border: 1px solid rgba(245, 158, 11, 0.35); display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <img src="dga-logo.jpg" alt="DGA Logo" style="width: 16px; height: 16px; border-radius: 50%; object-fit: cover; background: #fff;">
+            <strong>Dark Genesis Apex</strong> &bull; <em>&ldquo;A powerful new beginning that rises to the highest level.&rdquo;</em>
+          </span>
+          <span class="badge badge-featured">Master Admin</span>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+          <button id="admin-switch-user-btn" type="button" class="btn btn-sm" style="background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.45); color: #ffffff; font-weight: 700;" onclick="switchAdminWorkspace('user')">
+            <i data-lucide="user-check" style="width:14px;height:14px;display:inline-block;vertical-align:middle;margin-right:4px;"></i> Switch to User
+          </button>
+          <button id="admin-switch-owner-btn" type="button" class="btn btn-sm" style="background: rgba(245,158,11,0.22); border: 1px solid rgba(251,191,36,0.65); color: #fef3c7; font-weight: 700;" onclick="switchAdminWorkspace('owner')">
+            <i data-lucide="building-2" style="width:14px;height:14px;display:inline-block;vertical-align:middle;margin-right:4px;"></i> Switch to Owner
+          </button>
+          <button id="admin-exit-btn" type="button" class="btn btn-sm" style="background: #ffffff; border: 1px solid #cbd5e1; color: #0f172a; font-weight: 700;" onclick="exitAdminWorkspace()">
+            Exit Admin
+          </button>
+        </div>
+      </div>
+      <div class="admin-nav">
+        <button id="adm-btn-pgs" class="active" onclick="switchAdminTab('pgs')">Properties &amp; Audit</button>
+        <button id="adm-btn-bookings" onclick="switchAdminTab('bookings')">Resident Bookings</button>
+        <button id="adm-btn-payments" onclick="switchAdminTab('payments')">Payment Audit Logs</button>
+        <button id="adm-btn-feedbacks" onclick="switchAdminTab('feedbacks')">User Feedbacks</button>
+        <button id="adm-btn-profile" onclick="switchAdminTab('profile')">Admin Profile <span id="admin-notif-count" class="notif-badge hidden">0</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN CONTAINER -->
+  <main id="root" class="container">
+
+    <!-- ==================== USER PORTAL ==================== -->
+    <div id="portal-user">
+      <!-- HOME SECTION -->
+      <section id="sec-user-home">
+        <div class="hero">
+          <div class="hero-content">
+            <div style="display:inline-flex; align-items:center; gap:6px; background:rgba(16,185,129,0.22); border:1px solid rgba(52,211,153,0.45); color:#ecfdf5; padding:4px 11px; border-radius:999px; font-size:0.78rem; font-weight:700; margin-bottom:10px;">
+              <i data-lucide="badge-check" style="width:14px;height:14px;"></i> No Brokerage &bull; ₹0 Platform Fee
+            </div>
+            <h1>Find your stay across Tamil Nadu</h1>
+            <p style="margin-top: 6px; font-size: 0.95rem; opacity: 0.9;">Explore verified PGs in Chennai, Coimbatore, Madurai, and more — preferred by working professionals &amp; students, with zero brokerage, ₹0 platform fee, and clear pricing.</p>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top: 16px;">
+              <button class="btn btn-accent" onclick="navigateUser('listings')" style="width: auto;">Browse All PG Accommodations</button>
+              <button class="btn btn-outline" onclick="findNearMePgs()" style="width: auto; background: rgba(255,255,255,0.14); color: #fff; border-color: rgba(255,255,255,0.45);"><i data-lucide="locate-fixed" style="width:15px; height:15px;"></i> PGs Near Me</button>
+            </div>
+          </div>
+          <div class="hero-stats" aria-label="Platform statistics">
+            <div class="hero-stat-card">
+              <div class="hero-stat-icon"><i data-lucide="building-2"></i></div>
+              <div class="hero-stat-meta">
+                <strong id="hero-pg-count">0</strong>
+                <span>PGs Listed</span>
+              </div>
+            </div>
+            <div class="hero-stat-card">
+              <div class="hero-stat-icon"><i data-lucide="map-pin"></i></div>
+              <div class="hero-stat-meta">
+                <strong id="hero-city-count">0</strong>
+                <span>Cities Listed</span>
+              </div>
+            </div>
+            <div class="hero-stat-card">
+              <div class="hero-stat-icon"><i data-lucide="users"></i></div>
+              <div class="hero-stat-meta">
+                <strong id="hero-user-count">0</strong>
+                <span>Users</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bill Receipt Banner -->
+        <div id="user-active-booking-bill" class="hidden" style="background: var(--surface); border: 2px solid var(--success); padding: 18px; border-radius: var(--radius); margin-top: 20px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+            <div>
+              <h3 style="color: var(--success); display: flex; align-items: center; gap: 6px; font-size: 1.1rem;">
+                <i data-lucide="check-circle-2"></i> Active Accommodation Booking Confirmed!
+              </h3>
+              <p style="color: var(--muted); font-size: 0.85rem;" id="bill-pg-title">PG Title Details</p>
+              <p style="color: #065f46; font-size: 0.82rem; font-weight: 600; margin-top: 4px;">Thank you for booking through PgHub — we wish you a safe, comfortable, and happy stay!</p>
+            </div>
+            <button class="btn btn-primary btn-sm" onclick="downloadPdfInvoice()">
+              <i data-lucide="download"></i> Download Booking Proof (PDF)
+            </button>
+          </div>
+        </div>
+
+        <h2 style="margin-top: 32px;">Featured Top Recommendations</h2>
+        <div class="grid" id="user-featured-grid"></div>
+
+        <div id="public-feedback-section" style="margin-top: 34px;">
+          <h2>Verified Resident Reviews</h2>
+          <p style="color:var(--muted); font-size:0.88rem; margin-top:-4px; margin-bottom:14px;">Honest ratings and reviews shared by residents living in verified PGs across Tamil Nadu.</p>
+          <div id="public-feedback-list" class="grid"></div>
+        </div>
+
+        <!-- USER THANK-YOU MESSAGE BANNER (Displayed only after user has booked a PG) -->
+        <section id="user-thankyou-banner" class="hidden" aria-label="Thank you message" style="margin-top: 34px; background: linear-gradient(135deg, #eef2ff 0%, #f0fdf4 100%); border: 1px solid #c7d2fe; border-left: 5px solid var(--primary); border-radius: var(--radius); padding: 22px 24px; box-shadow: var(--shadow); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
+          <div style="max-width: 720px;">
+            <div style="display: inline-flex; align-items: center; gap: 6px; background: #ffffff; border: 1px solid #c7d2fe; color: var(--primary); padding: 4px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 800; letter-spacing: 0.03em; margin-bottom: 8px;">
+              <i data-lucide="heart-handshake" style="width: 14px; height: 14px;"></i> RESIDENT APPRECIATION
+            </div>
+            <h3 id="user-thankyou-title" style="font-size: 1.25rem; color: var(--text); margin: 0;">Thank You for Using PgHub!</h3>
+            <p id="user-thankyou-body" style="color: #475569; font-size: 0.9rem; margin-top: 6px; line-height: 1.55;">
+              We truly appreciate you trusting PgHub to search, compare, and book verified PG stays across Tamil Nadu. Your feedback helps us make student and working-professional housing safer and more transparent every day.
+            </p>
+          </div>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="navigateUser('listings')">
+              <i data-lucide="search" style="width: 14px; height: 14px;"></i> Explore Stays
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="navigateUser('feedback')" style="background: #ffffff;">
+              <i data-lucide="star" style="width: 14px; height: 14px;"></i> Share Review
+            </button>
+          </div>
+        </section>
+      </section>
+
+      <!-- ALL LISTINGS SECTION -->
+      <section id="sec-user-listings" class="hidden">
+        <h2>All PG Accommodations</h2>
+        <p style="color: var(--muted); margin-bottom: 16px; font-size: 0.9rem;">Browse verified PGs by type, location, and monthly budget.</p>
+
+        <div class="listing-filter-bar">
+          <div class="listing-filter-grid">
+            <div class="listing-filter-field">
+              <label for="listing-filter-type">Type</label>
+              <select id="listing-filter-type" onchange="applyListingFilters()">
+                <option value="all">All room types</option>
+                <option value="Single Room">Single Room</option>
+                <option value="Shared Room">Shared Room</option>
+                <option value="Women's Only">Women's Only</option>
+                <option value="Bachelors Only">Bachelors Only</option>
+                <option value="Other">Other room types</option>
+              </select>
+            </div>
+
+            <div class="listing-filter-field">
+              <label for="listing-filter-location">Location / City</label>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input type="text" id="listing-filter-location" list="city-filter-suggestions" class="form-control" placeholder="Type city or Near Me..." oninput="applyListingFilters()" autocomplete="off" style="flex:1;">
+                <button type="button" id="btn-near-me-pg" class="btn btn-outline btn-sm" onclick="findNearMePgs()" title="Find PGs near your current location" style="white-space:nowrap; padding:9px 10px; border-color:var(--primary); color:var(--primary); font-weight:700;">
+                  <i data-lucide="locate-fixed" style="width:14px; height:14px;"></i> Near Me
+                </button>
+              </div>
+              <datalist id="city-filter-suggestions">
+                <option value="Near Me"></option>
+                <option value="Chennai"></option>
+                <option value="Coimbatore"></option>
+                <option value="Madurai"></option>
+                <option value="Tiruchirappalli"></option>
+                <option value="Salem"></option>
+                <option value="Tirunelveli"></option>
+                <option value="Vellore"></option>
+                <option value="Erode"></option>
+                <option value="Thanjavur"></option>
+                <option value="Hosur"></option>
+              </datalist>
+            </div>
+
+            <div class="listing-filter-field">
+              <label for="listing-filter-min-price">Min rent <span id="listing-min-rent-hint" style="color:#047857; font-weight:800; font-size:0.75rem; margin-left:4px;"></span></label>
+              <input id="listing-filter-min-price" type="number" min="0" step="500" placeholder="₹ 0" oninput="applyListingFilters()">
+            </div>
+
+            <div class="listing-filter-field">
+              <label for="listing-filter-sort">Sort by</label>
+              <select id="listing-filter-sort" onchange="applyListingFilters()">
+                <option value="featured">Featured first</option>
+                <option value="nearest">Closest first (Near Me)</option>
+                <option value="price-low">Price: low to high</option>
+                <option value="price-high">Price: high to low</option>
+                <option value="rating">Best rating</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="listing-filter-actions">
+            <button type="button" class="btn btn-outline btn-sm" onclick="resetListingFilters()">Clear</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="applyListingFilters()">Apply filters</button>
+          </div>
+          <p id="listing-results-summary" class="listing-results-summary">Showing all PG accommodations.</p>
+        </div>
+
+        <div class="grid" id="user-all-listings-grid"></div>
+      </section>
+
+      <!-- FAVOURITES SECTION -->
+      <section id="sec-user-favourites" class="hidden">
+        <h2>Saved Favourite Accommodations</h2>
+        <div class="grid" id="user-fav-grid"></div>
+      </section>
+
+      <!-- FEEDBACK SECTION WITH VISIBLE STAR RATING -->
+      <!-- RESIDENT REVIEWS & FEEDBACK HUB -->
+      <section id="sec-user-feedback" class="hidden">
+        <div style="max-width: 1100px; margin: 0 auto; padding: 0 10px;">
+          <!-- Top Header & Summary Banner -->
+          <div class="feedback-hero-banner" style="background: linear-gradient(135deg, #1e1b4b, #312e81); color: white; padding: 28px 32px; border-radius: var(--radius); margin-bottom: 24px; box-shadow: var(--shadow); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
+            <div>
+              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap;">
+                <span class="badge badge-featured"><i data-lucide="sparkles" style="width: 12px; height: 12px;"></i> Verified Community</span>
+                <span style="font-size: 0.75rem; color: #cbd5e1;">PgHub Resident Reviews</span>
+              </div>
+              <h2 style="color: white; margin: 0; font-size: 1.6rem;">Resident Reviews & Ratings</h2>
+              <p style="color: #cbd5e1; font-size: 0.88rem; margin-top: 6px; max-width: 580px;">Authentic feedback and star ratings from verified residents living in student and working professional PGs across Tamil Nadu.</p>
+            </div>
+            <div class="feedback-score-box" style="background: rgba(255, 255, 255, 0.1); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 12px; padding: 14px 22px; text-align: center; min-width: 170px;">
+              <div style="font-size: 2.2rem; font-weight: 800; color: #fde047; line-height: 1;" id="resident-avg-rating">5.0</div>
+              <div style="color: #fde047; font-size: 0.95rem; margin: 4px 0;">★★★★★</div>
+              <div style="color: #cbd5e1; font-size: 0.75rem;">Verified Resident Score</div>
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: minmax(310px, 410px) minmax(0, 1fr); gap: 24px; align-items: start;" class="feedback-page-grid">
+            <!-- Left: Submit Your Resident Review Form -->
+            <div class="feedback-submit-sticky" style="background: var(--surface); padding: 24px; border-radius: var(--radius); border: 1.5px solid #cbd5e1; box-shadow: var(--shadow); position: sticky; top: 84px;">
+              <h3 style="margin-top: 0; font-size: 1.15rem; color: var(--text);">Share Your Experience</h3>
+              <p style="color: var(--muted); font-size: 0.82rem; margin-bottom: 14px;">Your review helps fellow students and working professionals find the best PG.</p>
+              
+              <form onsubmit="handleFeedbackSubmit(event)">
+                <div class="form-group">
+                  <label style="font-size: 0.82rem; font-weight: 600;">Your Full Name</label>
+                  <input type="text" id="fb-name" class="form-control" placeholder="e.g. Arun Kumar" required>
+                </div>
+
+                <div class="form-group">
+                  <label style="font-size: 0.82rem; font-weight: 600;">Your Accommodation / Locality</label>
+                  <input type="text" id="fb-stay" class="form-control" placeholder="e.g. PG Name & Locality">
+                </div>
+
+                <div class="form-group">
+                  <label style="font-size: 0.82rem; font-weight: 600;">Overall Rating (Select 1 to 5)</label>
+                  <div class="rating-choices-row" id="star-picker" role="radiogroup" aria-label="Select rating from 1 to 5">
+                    <button type="button" class="rating-choice-btn" data-val="1" onclick="setRating(1)"><span>1</span> &#9733;</button>
+                    <button type="button" class="rating-choice-btn" data-val="2" onclick="setRating(2)"><span>2</span> &#9733;</button>
+                    <button type="button" class="rating-choice-btn" data-val="3" onclick="setRating(3)"><span>3</span> &#9733;</button>
+                    <button type="button" class="rating-choice-btn" data-val="4" onclick="setRating(4)"><span>4</span> &#9733;</button>
+                    <button type="button" class="rating-choice-btn active" data-val="5" onclick="setRating(5)"><span>5</span> &#9733;</button>
+                  </div>
+                </div>
+
+                <div class="form-group">
+                  <label style="font-size: 0.82rem; font-weight: 600;">Your Review Message</label>
+                  <textarea id="fb-msg" class="form-control" rows="4" placeholder="Tell others about cleanliness, food, Wi-Fi, gate timings, and owner responsiveness..." required></textarea>
+                </div>
+
+                <label class="terms-check" style="font-size: 0.78rem;">
+                  <input type="checkbox" id="user-feedback-terms" required> I agree that this is my genuine resident feedback.
+                </label>
+
+                <button class="btn btn-primary" style="width: 100%; margin-top: 14px;">
+                  <i data-lucide="send" style="width: 14px; height: 14px;"></i> Post Resident Review
+                </button>
+              </form>
+            </div>
+
+            <!-- Right: Other Users' Resident Reviews List -->
+            <div>
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px;">
+                <h3 style="margin: 0; font-size: 1.2rem;">Resident Experiences (<span id="resident-review-count">0</span>)</h3>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                  <button type="button" class="btn btn-sm rating-filter-btn active" id="btn-filter-rev-all" onclick="filterResidentReviews('all')">All</button>
+                  <button type="button" class="btn btn-sm rating-filter-btn" id="btn-filter-rev-1" onclick="filterResidentReviews(1)">1 &#9733;</button>
+                  <button type="button" class="btn btn-sm rating-filter-btn" id="btn-filter-rev-2" onclick="filterResidentReviews(2)">2 &#9733;</button>
+                  <button type="button" class="btn btn-sm rating-filter-btn" id="btn-filter-rev-3" onclick="filterResidentReviews(3)">3 &#9733;</button>
+                  <button type="button" class="btn btn-sm rating-filter-btn" id="btn-filter-rev-4" onclick="filterResidentReviews(4)">4 &#9733;</button>
+                  <button type="button" class="btn btn-sm rating-filter-btn" id="btn-filter-rev-5" onclick="filterResidentReviews(5)">5 &#9733;</button>
+                </div>
+              </div>
+              <div id="user-feedback-display-list" style="display: flex; flex-direction: column; gap: 14px;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PRIVACY POLICY PAGE -->
+      <section id="sec-user-privacy" class="hidden">
+        <div style="max-width: 900px; margin: 0 auto; background: var(--surface); border: 1.5px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;">
+          <div style="padding: 24px 24px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+            <div>
+              <h2 style="margin-bottom: 6px;">PgHub Privacy Policy</h2>
+              <p style="color: var(--muted); font-size: 0.85rem;">Effective November 25, 2026 &bull; Updated November 26, 2026 &bull; <a href="/privacy">pghub.dgatech.website/privacy</a></p>
+            </div>
+            <button class="btn btn-outline btn-sm" type="button" onclick="navigateUser('listings')"><i data-lucide="arrow-left"></i> Back to Listings</button>
+          </div>
+          <div style="padding: 24px; color: var(--muted); line-height: 1.7; font-size: 0.92rem;">
+            <section style="margin-bottom: 18px;">
+              <h3 style="font-size: 1.05rem; color: var(--text); margin-bottom: 8px;">1. Information We Collect (Including Google Sign-In)</h3>
+              <ul style="margin-left: 18px;">
+                <li>Account and Google OAuth authentication details (<code>openid</code>, <code>email</code>, <code>profile</code>): email address, display name, profile photo URL, optional mobile number, and role (Resident or PG Owner).</li>
+                <li>Resident check-in verification data (full name, phone number, native city, stay purpose, and notes) used to confirm room bookings and generate Online Room Booking Proof (PDF) passes.</li>
+                <li>Property listings, photographs, amenities, reviews, saved stays, and notification updates submitted through PgHub.</li>
+                <li>Payment transaction identifiers verified via Razorpay (Room Rent with zero brokerage &amp; ₹0 platform fee). Raw card details, CVVs, or UPI PINs are never collected or stored by PgHub.</li>
+              </ul>
+            </section>
+            <section style="margin-bottom: 18px;">
+              <h3 style="font-size: 1.05rem; color: var(--text); margin-bottom: 8px;">2. How Information Is Used &amp; Shared</h3>
+              <p>Information is used solely to operate PgHub accounts, verify owner listings, confirm online room bookings, issue Official Online Booking Proof documents, deliver notifications, and protect platform integrity. Check-in booking information is shared with the respective PG owner and PgHub administration to complete check-in.</p>
+            </section>
+            <section>
+              <h3 style="font-size: 1.05rem; color: var(--text); margin-bottom: 8px;">3. Storage, Retention &amp; Contact</h3>
+              <p>Account records are scoped strictly to each authenticated email across Supabase, Netlify, and active browser session storage. Signing out clears active session data from the device. Contact support at <a href="mailto:DarkGenisisApex@gmail.com">DarkGenisisApex@gmail.com</a> or +91 9176287736.</p>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- TERMS OF SERVICE PAGE -->
+      <section id="sec-user-terms" class="hidden">
+        <div style="max-width: 900px; margin: 0 auto; background: var(--surface); border: 1.5px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;">
+          <div style="padding: 24px 24px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+            <div>
+              <h2 id="terms-page-title" style="margin-bottom: 6px;">PgHub Terms of Service</h2>
+              <p style="color: var(--muted); font-size: 0.85rem;">Effective November 25, 2026 &bull; Product of Dark Genesis Apex (DGA Tech).</p>
+            </div>
+            <button class="btn btn-outline btn-sm" type="button" onclick="navigateUser('listings')"><i data-lucide="arrow-left"></i> Back to Listings</button>
+          </div>
+          <div style="padding: 24px; color: var(--muted); line-height: 1.7; font-size: 0.92rem;">
+            <section id="terms-general-section" style="margin-bottom: 18px;">
+              <h3 style="font-size: 1.05rem; color: var(--text); margin-bottom: 8px;">1. Platform Terms</h3>
+              <ul style="margin-left: 18px;">
+                <li>Provide accurate account details, safeguard your credentials, and do not impersonate any individual or property owner.</li>
+                <li>Publish only lawful, truthful reviews, photographs, descriptions, and enquiries.</li>
+                <li>PgHub connects residents and PG owners across Tamil Nadu, India; tenancy obligations, security deposits, and stay conditions remain between the resident and respective property provider.</li>
+                <li>Account data, active booking confirmations, and notifications remain scoped to your authenticated account session.</li>
+              </ul>
+            </section>
+            <section id="terms-resident-section" style="margin-bottom: 18px;">
+              <h3 style="font-size: 1.05rem; color: var(--text); margin-bottom: 8px;">2. Residents &amp; Bookings</h3>
+              <ul style="margin-left: 18px;">
+                <li>Verify property location, monthly rent, facilities, house rules, and owner contact details before booking online.</li>
+                <li>Completed Razorpay bookings provide an official <strong>Online Room Booking Proof (PDF)</strong> to present alongside Photo ID at check-in.</li>
+                <li>Confirm deposits, future monthly renewals, and refund/cancellation policies directly with the PG owner per property rules.</li>
+                <li>Report misleading or unsafe listings to <a href="mailto:DarkGenisisApex@gmail.com">DarkGenisisApex@gmail.com</a> (+91 9176287736).</li>
+              </ul>
+            </section>
+            <section id="terms-owner-section">
+              <h3 style="font-size: 1.05rem; color: var(--text); margin-bottom: 8px;">3. PG Owners</h3>
+              <ul style="margin-left: 18px;">
+                <li>List only properties you legally own or manage, maintaining truthful pricing, photos, amenities, and house rules.</li>
+                <li>Launch Offer listing registration plans (₹9 / 1 month, ₹29 / 3 months, ₹59 / 6 months, ₹99 / 1 year) and optional Featured boosts (1 Month, 2 Months, or 3 Months) are submitted via Razorpay for Admin approval prior to publication.</li>
+                <li>Honour verified PgHub online room booking passes accompanied .</li>
+                <li>PgHub reserves the right to hide, suspend, or remove non-compliant or inaccurate listings with owner notification.</li>
+              </ul>
+            </section>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ==================== PG OWNER DASHBOARD ==================== -->
+    <div id="portal-owner" class="hidden">
+      <div class="owner-page-header">
+        <div>
+          <p style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.75;">PgHub Owner Workspace</p>
+          <h1 style="font-size: 1.55rem; margin-top: 4px;">Manage your properties with confidence</h1>
+        </div>
+        <span class="badge badge-featured"><i data-lucide="briefcase-business" style="width: 14px;"></i> PG Owner</span>
+      </div>
+      <section id="sec-owner-dash">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2>PG Owner Dashboard</h2>
+            <p style="color: var(--muted); font-size: 0.85rem;">Account: <strong id="owner-email-display">Not signed in</strong></p>
+          </div>
+          <button class="btn btn-primary" onclick="openOwnerAddPgFlow()">
+            <i data-lucide="plus-circle"></i>  Add Property
+          </button>
+        </div>
+
+        <!-- OWNER WELCOME MESSAGE BANNER -->
+        <div id="owner-welcome-banner" style="background: linear-gradient(135deg, #1e1b4b 0%, #312e81 55%, #0f172a 100%); color: #ffffff; border-radius: var(--radius); padding: 22px 24px; margin-bottom: 18px; box-shadow: var(--shadow); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 18px;">
+          <div style="max-width: 640px;">
+            <div style="display: inline-flex; align-items: center; gap: 6px; background: rgba(255,255,255,0.14); color: #e0e7ff; padding: 4px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.04em; margin-bottom: 8px;">
+              <i data-lucide="sparkles" style="width: 14px; height: 14px;"></i> PG PARTNER WELCOME
+            </div>
+            <h3 style="color: #ffffff; font-size: 1.32rem; margin: 0;">Welcome back to PgHub, <span id="owner-welcome-name">PG Partner</span>!</h3>
+            <p id="owner-welcome-subtitle" style="color: rgba(255,255,255,0.88); font-size: 0.88rem; margin-top: 6px; line-height: 1.55;">
+              Manage your PG properties, track approval status, and keep your accommodation details updated for residents across Tamil Nadu.
+            </p>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(110px, 1fr)); gap: 10px; min-width: 240px;">
+            <div style="background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; padding: 10px 12px;">
+              <div style="font-size: 0.72rem; color: #c7d2fe; font-weight: 600;">Total Listings</div>
+              <strong id="owner-stat-total" style="font-size: 1.25rem; color: #ffffff;">0</strong>
+            </div>
+            <div style="background: rgba(16,185,129,0.18); border: 1px solid rgba(52,211,153,0.35); border-radius: 10px; padding: 10px 12px;">
+              <div style="font-size: 0.72rem; color: #a7f3d0; font-weight: 600;">Live Stays</div>
+              <strong id="owner-stat-live" style="font-size: 1.25rem; color: #ffffff;">0</strong>
+            </div>
+            <div style="background: rgba(245,158,11,0.18); border: 1px solid rgba(251,191,36,0.35); border-radius: 10px; padding: 10px 12px;">
+              <div style="font-size: 0.72rem; color: #fde68a; font-weight: 600;">Pending / Hidden</div>
+              <strong id="owner-stat-pending" style="font-size: 1.25rem; color: #ffffff;">0</strong>
+            </div>
+            <div style="background: rgba(239,68,68,0.18); border: 1px solid rgba(248,113,113,0.35); border-radius: 10px; padding: 10px 12px;">
+              <div style="font-size: 0.72rem; color: #fecaca; font-weight: 600;">Needs Renewal</div>
+              <strong id="owner-stat-renewal" style="font-size: 1.25rem; color: #ffffff;">0</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- OWNER TERMS & CONDITIONS BANNER -->
+        <div style="background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 22px; box-shadow: var(--shadow);">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+            <div>
+              <h3 style="font-size: 1.05rem; display: flex; align-items: center; gap: 8px; color: var(--text);">
+                <i data-lucide="shield-check" style="color: var(--primary); width: 18px; height: 18px;"></i> PG Owner Listing Terms & Guidelines
+              </h3>
+              <p style="color: var(--muted); font-size: 0.84rem; margin-top: 4px;">
+                All listed properties must have genuine photos, verified room rents, and transparent amenities. Submissions go to Admin for review.
+              </p>
+            </div>
+            <button class="btn btn-outline btn-sm" onclick="openTermsModal('owner')">
+              <i data-lucide="file-text" style="width: 14px; height: 14px;"></i> View Full Owner Terms
+            </button>
+          </div>
+        </div>
+
+        <h3>Your Listed Properties</h3>
+        <div class="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>PG Name</th>
+                <th>Room Type</th>
+                <th>Status &amp; Plan</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="owner-pg-table"></tbody>
+          </table>
+        </div>
+
+        <!-- OWNER THANK-YOU MESSAGE BANNER (Displayed after owner has listed a property) -->
+        <section id="owner-thankyou-banner" class="hidden" aria-label="Owner thank you message" style="margin-top: 26px; background: linear-gradient(135deg, #eef2ff 0%, #f0fdf4 100%); border: 1px solid #c7d2fe; border-left: 5px solid var(--primary); border-radius: var(--radius); padding: 22px 24px; box-shadow: var(--shadow); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
+          <div style="max-width: 740px;">
+            <div style="display: inline-flex; align-items: center; gap: 6px; background: #ffffff; border: 1px solid #c7d2fe; color: var(--primary); padding: 4px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 800; letter-spacing: 0.03em; margin-bottom: 8px;">
+              <i data-lucide="heart-handshake" style="width: 14px; height: 14px;"></i> PARTNER APPRECIATION
+            </div>
+            <h3 id="owner-thankyou-title" style="font-size: 1.22rem; color: var(--text); margin: 0;">Thank You for Listing With PgHub!</h3>
+            <p id="owner-thankyou-body" style="color: #475569; font-size: 0.9rem; margin-top: 6px; line-height: 1.55;">
+              Thank you for listing your accommodation with PgHub. Track your property approval status, stay on top of listing validity dates, and renew plans seamlessly to keep your stays visible to residents across Tamil Nadu.
+            </p>
+          </div>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="openOwnerAddPgFlow()">
+              <i data-lucide="plus-circle" style="width: 14px; height: 14px;"></i> Add Property
+            </button>
+          </div>
+        </section>
+
+        <!-- OWNER COMMUNITY REVIEWS ON DASHBOARD -->
+        <div style="margin-top: 36px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
+            <div>
+              <h3 style="font-size: 1.15rem;">Owner Community Reviews & Insights</h3>
+              <p style="color: var(--muted); font-size: 0.84rem;">Real experiences and tips shared by verified PG owners across Tamil Nadu.</p>
+            </div>
+            <button class="btn btn-outline btn-sm" onclick="navigateOwner('feedback')">
+              <i data-lucide="message-square-plus" style="width: 14px; height: 14px;"></i> Share Your Review
+            </button>
+          </div>
+          <div id="owner-dash-community-feedbacks" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px;"></div>
+        </div>
+      </section>
+
+      <section id="sec-owner-feedback" class="hidden">
+        <div style="max-width: 640px; margin: 0 auto; background: var(--surface); padding: 24px; border-radius: var(--radius); border: 1px solid var(--border); box-shadow: var(--shadow);">
+          <h2>Owner Feedback</h2>
+          <p style="color: var(--muted); font-size: 0.85rem; margin-top: 4px;">Share your experience managing properties on PgHub.</p>
+          <form onsubmit="handleOwnerFeedbackSubmit(event)">
+            <div class="form-group" style="margin-top: 14px;">
+              <label>Overall Experience Rating (Select 1 to 5)</label>
+              <div class="rating-choices-row" id="owner-star-picker" role="radiogroup" aria-label="Select owner rating from 1 to 5">
+                <button type="button" class="rating-choice-btn" data-val="1" onclick="setOwnerRating(1)"><span>1</span> &#9733;</button>
+                <button type="button" class="rating-choice-btn" data-val="2" onclick="setOwnerRating(2)"><span>2</span> &#9733;</button>
+                <button type="button" class="rating-choice-btn" data-val="3" onclick="setOwnerRating(3)"><span>3</span> &#9733;</button>
+                <button type="button" class="rating-choice-btn" data-val="4" onclick="setOwnerRating(4)"><span>4</span> &#9733;</button>
+                <button type="button" class="rating-choice-btn active" data-val="5" onclick="setOwnerRating(5)"><span>5</span> &#9733;</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Feedback Message</label>
+              <textarea id="owner-fb-msg" class="form-control" rows="4" placeholder="Tell us how PgHub supports your property business..." required></textarea>
+            </div>
+            <label class="terms-check"><input type="checkbox" id="owner-feedback-terms" required> I agree that my feedback may be reviewed and displayed by PgHub.</label>
+            <button class="btn btn-primary" style="width: 100%; margin-top: 12px;">Submit Owner Feedback</button>
+          </form>
+          <h3 style="margin-top: 28px;">Owner Community Reviews</h3>
+          <p style="color: var(--muted); font-size: 0.82rem; margin-top: 2px;">Reviews and experiences from fellow property owners across the network.</p>
+          <div id="owner-feedback-list" style="margin-top: 14px; display: grid; gap: 12px;"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ==================== DEDICATED SUPER ADMIN CONSOLE ==================== -->
+    <div id="portal-admin" class="hidden">
+      <section>
+        <div id="adm-sec-pgs">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0;">Property Review</h3>
+              <p style="color: var(--muted); font-size: 0.85rem; margin: 4px 0 0 0;">Review owner submissions before publishing them to the resident portal.</p>
+            </div>
+            <span id="admin-pg-counts" class="badge badge-info" style="font-size:0.78rem; padding:6px 10px;">Live: 0 · Pending: 0 · Hidden: 0</span>
+          </div>
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>Property Name</th>
+                  <th>Owner ID</th>
+                  <th>Room Type</th>
+                  <th>Submission</th>
+                  <th>Promotion</th>
+                  <th>Listing Period</th>
+                  <th>Admin Controls</th>
+                </tr>
+              </thead>
+              <tbody id="admin-pg-table"></tbody>
+            </table>
+          </div>
+          <h3 style="margin-top: 24px;">Owner Applications</h3>
+          <p style="color: var(--muted); font-size: 0.85rem; margin-bottom: 14px;">Approve eligible owners before they can submit property listings.</p>
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr><th>Email</th><th>Phone</th><th>Applied</th><th>Action</th></tr>
+              </thead>
+              <tbody id="admin-owner-applications-table"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="adm-sec-bookings" class="hidden">
+          <h3>Resident Room Bookings (Admin Audit)</h3>
+          <p style="color: var(--muted); font-size: 0.85rem; margin-bottom: 14px;">Resident bookings, contact info, room rent, and ₹0 platform fee audit.</p>
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>Booking Token</th>
+                  <th>Resident Details</th>
+                  <th>Booked Property</th>
+                  <th>Assigned Owner</th>
+                  <th>Stay Reason &amp; Hometown</th>
+                  <th>Amount &amp; Platform Fee</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="admin-bookings-table"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="adm-sec-payments" class="hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 10px;">
+            <div>
+              <h2 style="margin: 0; font-size: 1.35rem; color: var(--text);">Platform Payment Settlements &amp; Audit</h2>
+              <p style="color: var(--muted); font-size: 0.85rem; margin: 4px 0 0 0;">Audit trails for PG Owner listing plans and zero-brokerage resident room bookings (₹0 platform fee).</p>
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <span class="badge badge-success" style="padding: 6px 12px; font-size: 0.78rem;"><i data-lucide="shield-check" style="width: 13px; height: 13px;"></i> Razorpay Live Settlements</span>
+            </div>
+          </div>
+
+          <!-- Summary Metric Cards -->
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 22px;">
+            <div style="background: var(--surface); padding: 16px; border-radius: var(--radius); border: 1.5px solid var(--primary); box-shadow: var(--shadow);">
+              <div style="font-size: 0.74rem; color: var(--primary); font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px;">PgHub Platform Earnings</div>
+              <div style="font-size: 1.5rem; font-weight: 800; color: var(--primary); margin-top: 4px;" id="admin-metric-platform-earnings">₹0</div>
+              <div style="font-size: 0.74rem; color: var(--muted); margin-top: 2px;" id="admin-metric-platform-count">Owner Plans + ₹0 Resident Fees</div>
+            </div>
+            <div style="background: var(--surface); padding: 16px; border-radius: var(--radius); border: 1px solid var(--border); box-shadow: var(--shadow);">
+              <div style="font-size: 0.74rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">PG Owners' Room Payouts</div>
+              <div style="font-size: 1.5rem; font-weight: 800; color: #047857; margin-top: 4px;" id="admin-metric-owner-payouts">₹0</div>
+              <div style="font-size: 0.74rem; color: var(--muted); margin-top: 2px;" id="admin-metric-resident-count">0 Completed Bookings</div>
+            </div>
+            <div style="background: var(--surface); padding: 16px; border-radius: var(--radius); border: 1px solid var(--border); box-shadow: var(--shadow);">
+              <div style="font-size: 0.74rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">PG Owners' Listing Plans</div>
+              <div style="font-size: 1.5rem; font-weight: 800; color: #1e293b; margin-top: 4px;" id="admin-metric-owner-revenue">₹0</div>
+              <div style="font-size: 0.74rem; color: var(--muted); margin-top: 2px;" id="admin-metric-owner-count">0 Listing Plans Paid</div>
+            </div>
+            <div style="background: var(--surface); padding: 16px; border-radius: var(--radius); border: 1px solid var(--border); box-shadow: var(--shadow);">
+              <div style="font-size: 0.74rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Gross Volume</div>
+              <div style="font-size: 1.5rem; font-weight: 800; color: var(--text); margin-top: 4px;" id="admin-metric-total-revenue">₹0</div>
+              <div style="font-size: 0.74rem; color: #047857; font-weight: 600; margin-top: 2px;" id="admin-metric-resident-revenue">Room Volume: ₹0</div>
+            </div>
+          </div>
+
+          <!-- Payment View Switcher Buttons (Same as Feedback Switcher) -->
+          <div class="feedback-switcher payment-switcher" style="margin-bottom: 20px;">
+            <button id="payment-view-user" type="button" class="btn btn-outline btn-sm active" onclick="switchPaymentView('user')">
+              <i data-lucide="user-check" style="width: 14px; height: 14px; display: inline-block; vertical-align: middle; margin-right: 4px;"></i> User Payments
+            </button>
+            <button id="payment-view-owner" type="button" class="btn btn-outline btn-sm" onclick="switchPaymentView('owner')">
+              <i data-lucide="building-2" style="width: 14px; height: 14px; display: inline-block; vertical-align: middle; margin-right: 4px;"></i> Owner Payments
+            </button>
+          </div>
+
+          <!-- VIEW 1: End Users' Resident Room Booking Payments (Default Active) -->
+          <div id="admin-user-payments-view" style="background: var(--surface); padding: 20px; border-radius: var(--radius); border: 1px solid var(--border); box-shadow: var(--shadow);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
+              <div>
+                <h3 style="margin: 0; font-size: 1.15rem; color: var(--text); display: flex; align-items: center; gap: 8px;">
+                  <span style="background: #d1fae5; color: #047857; padding: 4px 8px; border-radius: 6px; font-size: 0.85rem;"><i data-lucide="user-check" style="width: 14px; height: 14px; display: inline-block; vertical-align: middle;"></i></span>
+                  End Users' &amp; Residents' Room Payments
+                </h3>
+              </div>
+            </div>
+            <div class="table-container">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Txn / Booking ID</th>
+                    <th>Resident Member</th>
+                    <th>Booked Property &amp; PG Owner</th>
+                    <th>Room Rent</th>
+                    <th>Platform Fee</th>
+                    <th>Total Paid</th>
+                    <th>Gateway / Date</th>
+                    <th>Audit Status</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-resident-payments-table"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- VIEW 2: PG Owners Listing Payments (Toggled via button) -->
+          <div id="admin-owner-payments-view" class="hidden" style="background: var(--surface); padding: 20px; border-radius: var(--radius); border: 1px solid var(--border); box-shadow: var(--shadow);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
+              <div>
+                <h3 style="margin: 0; font-size: 1.15rem; color: var(--text); display: flex; align-items: center; gap: 8px;">
+                  <span style="background: var(--primary-light); color: var(--primary); padding: 4px 8px; border-radius: 6px; font-size: 0.85rem;"><i data-lucide="building-2" style="width: 14px; height: 14px; display: inline-block; vertical-align: middle;"></i></span>
+                  PG Owners' Property Listing Payments
+                </h3>
+                <p style="color: var(--muted); font-size: 0.82rem; margin: 4px 0 0 0;">Launch offer listing plans (1M, 3M, 6M, 1Y) and featured badges paid by property owners.</p>
+              </div>
+            </div>
+            <div class="table-container">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Txn / Order ID</th>
+                    <th>PG Owner Account</th>
+                    <th>Property Title</th>
+                    <th>Listing Plan &amp; Features</th>
+                    <th>Listing Fee Paid</th>
+                    <th>Gateway Ref</th>
+                    <th>Date</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-owner-payments-table"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="adm-sec-feedbacks" class="hidden">
+          <h3>User & Owner Feedback Logs</h3>
+          <div class="feedback-switcher">
+            <button id="feedback-view-user" class="btn btn-outline btn-sm active" onclick="switchFeedbackView('user')">User Feedback</button>
+            <button id="feedback-view-owner" class="btn btn-outline btn-sm" onclick="switchFeedbackView('owner')">Owner Feedback</button>
+          </div>
+          <div id="admin-user-feedback-view">
+            <h4 style="margin-top: 16px;">Resident Feedback</h4>
+            <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>User</th>
+                  <th>Star Rating</th>
+                  <th>Feedback Message</th>
+                  <th>Date</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="admin-feedback-table"></tbody>
+            </table>
+            </div>
+          </div>
+          <div id="admin-owner-feedback-view" class="hidden">
+            <h4 style="margin-top: 16px;">PG Owner Feedback</h4>
+            <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>Owner</th>
+                  <th>Star Rating</th>
+                  <th>Feedback Message</th>
+                  <th>Date</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="admin-owner-feedback-table"></tbody>
+            </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- ADMIN PROFILE & NOTIFICATIONS -->
+        <div id="adm-sec-profile" class="hidden">
+          <div style="max-width: 640px; margin: 0 auto; background: var(--surface); padding: 24px; border-radius: var(--radius); border: 1px solid var(--border);">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+              <div>
+                <h2>Master Admin Profile</h2>
+                <p style="color:var(--muted); font-size:0.85rem;">System Controller: DarkGenisisApex@gmail.com</p>
+              </div>
+              <span class="badge badge-danger">Super Admin</span>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <h3 style="margin:0;">Admin System Audit Log Alerts</h3>
+              <button type="button" class="btn btn-outline btn-sm" onclick="markAdminNotificationsRead()">
+                <i data-lucide="check-check" style="width:14px; height:14px;"></i> Mark Alerts Read
+              </button>
+            </div>
+            <div id="admin-notif-list" style="margin-top: 12px;"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+  </main>
+
+  <!-- ==================== CUSTOM MODALS ==================== -->
+
+  <!-- CUSTOM ALERT MODAL -->
+  <div id="modal-custom-alert" class="modal-backdrop hidden">
+    <div class="modal" style="max-width: 380px; text-align: center ; ">
+      <div class="modal-body" style="padding: 24px ;z-index: 1000;">
+        <i data-lucide="info" style="width: 44px; height: 44px; color: var(--primary); margin-bottom: 8px;"></i>
+        <h3 id="custom-alert-title">Notice</h3>
+        <p id="custom-alert-msg" style="color: var(--muted); font-size: 0.9rem; margin-top: 6px; line-height: 1.4;"></p>
+        <button class="btn btn-primary" style="width: 100%; margin-top: 16px;" onclick="closeModal('modal-custom-alert')">Acknowledge</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADMIN REASON HIDE MODAL -->
+  <div id="modal-admin-hide-reason" class="modal-backdrop hidden">
+    <div class="modal" style="max-width: 480px; z-index: 2000;">
+      <div class="modal-header">
+        <h3>Reason for Hiding Property Listing</h3>
+        <p id="adm-hide-property-title" style="font-size:0.84rem; font-weight:700; color:var(--danger); margin-top:4px;"></p>
+        <i data-lucide="x" style="cursor: pointer;" onclick="closeModal('modal-admin-hide-reason')"></i>
+      </div>
+      <div class="modal-body">
+        <p style="color: var(--muted); font-size: 0.85rem; margin-bottom: 12px;">
+          This message will be sent directly to the property owner's notification inbox so they can fix the issues.
+        </p>
+        <div class="form-group">
+          <label>Select Rejection Reason</label>
+          <select id="adm-hide-select-reason" class="form-control" onchange="toggleCustomReasonInput()">
+            <option value="Incomplete or poor quality images uploaded">Incomplete or poor quality images uploaded</option>
+            <option value="Incorrect room pricing or hidden fee terms">Incorrect room pricing or hidden fee terms</option>
+            <option value="Violates PG safety standards or missing details">Violates PG safety standards or missing details</option>
+            <option value="Other Specific Custom Reason">Other Specific Custom Reason</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Detailed Action Instructions for Owner</label>
+          <textarea id="adm-hide-detail-reason" class="form-control" rows="3" placeholder="Explain what changes the owner must make..." required></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" onclick="closeModal('modal-admin-hide-reason')">Cancel</button>
+        <button class="btn btn-danger" onclick="confirmAdminHideProperty()">Hide Listing & Notify Owner</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOGIN & ROLE SWITCH MODAL -->
+  <div id="modal-login" class="modal-backdrop hidden">
+    <div class="modal" style="max-width: 420px;">
+      <div class="modal-header">
+        <h3>Sign In to PgHub</h3>
+        <i data-lucide="x" style="cursor: pointer;" onclick="closeModal('modal-login')"></i>
+      </div>
+      <div class="modal-body">
+        <form id="workspace-login-form" onsubmit="handleLoginSubmit(event)">
+          <input type="hidden" id="login-role" value="user">
+          <label style="font-size: 0.85rem; font-weight: 700; margin-bottom: 8px; display: block; color: var(--text);">Account Type</label>
+          <div class="workspace-role-cards">
+            <div id="role-card-user" class="workspace-role-card selected" onclick="selectWorkspaceRole('user')">
+              <div class="role-icon" style="background: #eef2ff; color: var(--primary);"><i data-lucide="user" style="width: 18px; height: 18px;"></i></div>
+              <span class="role-name">Resident</span>
+              <span class="role-desc">Browse stays</span>
+            </div>
+            <div id="role-card-owner" class="workspace-role-card" onclick="selectWorkspaceRole('owner')">
+              <div class="role-icon" style="background: #fffbeb; color: var(--accent);"><i data-lucide="building-2" style="width: 18px; height: 18px;"></i></div>
+              <span class="role-name">PG Owner</span>
+              <span class="role-desc">Manage listings</span>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label id="lbl-login-id">Resident Email</label>
+            <input type="text" id="login-id" class="form-control" placeholder="DarkGenisisApex@gmail.com" required>
+          </div>
+          <div class="form-group">
+            <label>Password</label>
+            <div class="password-field">
+              <input type="password" id="login-pass" class="form-control" placeholder="Enter your password" autocomplete="current-password" required>
+              <button type="button" id="login-pass-toggle" class="password-toggle" onclick="togglePasswordVisibility()" aria-label="Show password" title="Show password"><i data-lucide="eye"></i></button>
+            </div>
+          </div>
+          
+          <div class="auth-terms">
+            <input type="checkbox" id="workspace-terms-accepted" onchange="recordTermsAcceptance(document.getElementById('login-role').value, 'workspace-terms-accepted')" required>
+            <label for="workspace-terms-accepted">I agree to the <button type="button" onclick="openTermsModal(document.getElementById('login-role').value)">PgHub Terms and Conditions</button>.</label>
+          </div>
+          <p id="workspace-login-status" class="hidden auth-error" style="margin-top: 10px;"></p>
+          <div style="display: flex; gap: 8px; margin-top: 14px;">
+            <button type="submit" class="btn btn-primary" style="flex: 1;">Sign In</button>
+            </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- DETAILED PG VIEW MODAL FOR USER -->
+  <div id="modal-pg-details" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="det-title">Accommodation Details</h3>
+        <button type="button" onclick="closeModal('modal-pg-details')" style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--border);border-radius:6px;background:var(--surface);cursor:pointer;font-size:0.85rem;font-weight:600;color:var(--text);"><i data-lucide="x" style="width:15px;height:15px;"></i> Close</button>
+      </div>
+      <div class="modal-body">
+        <!-- Photo Gallery Carousel -->
+        <div class="card-img-wrap" style="height: 240px; border-radius: 8px; margin-bottom: 14px;">
+          <div class="card-img-slider" id="det-img-slider"></div>
+          <button class="gallery-nav prev" aria-label="Previous image" onclick="moveDetailImage(-1)"><i data-lucide="chevron-left"></i></button>
+          <button class="gallery-nav next" aria-label="Next image" onclick="moveDetailImage(1)"><i data-lucide="chevron-right"></i></button>
+          <span class="gallery-count" id="det-image-count">1 / 1</span>
+        </div>
+        
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap;">
+          <div>
+            <h2 id="det-name" style="margin-bottom:2px;">PG Title</h2>
+          <p id="workspace-login-status" class="hidden" role="status" aria-live="polite"></p>
+            <p id="det-loc" style="color:var(--muted); font-size:0.85rem; margin-bottom:10px;"></p>
+          </div>
+          <span id="det-room-type-badge" class="badge badge-info" style="font-size: 0.8rem;">Single Room</span>
+        </div>
+        <div id="det-attributes" class="listing-tag-row" style="margin-bottom:14px;"></div>
+
+        <div id="det-room-features-wrap" style="margin-bottom: 12px;">
+          <h4>Room Features</h4>
+          <div class="chip-grid" id="det-room-features" style="display:flex; flex-wrap:wrap; gap:6px; margin-top: 6px;"></div>
+        </div>
+
+        <h4>Included Facilities & Amenities</h4>
+        <div class="chip-grid" id="det-facilities" style="display:flex; flex-wrap:wrap; gap:6px; margin: 6px 0 14px 0;"></div>
+
+        <h4>House Rules</h4>
+        <div id="det-rules" style="background:#f8fafc; padding:10px 12px; border-radius:8px; font-size:0.85rem; color:#334155; margin:6px 0 14px 0; border:1px solid #cbd5e1; border-left:3px solid var(--primary); line-height:1.45;"></div>
+
+        <h4>Resident Reviews & Star Ratings</h4>
+        <div id="det-reviews" style="background:#f8fafc; padding:10px; border-radius:8px; font-size:0.85rem; color:#475569; margin-bottom:14px; border-left: 3px solid var(--accent);"></div>
+
+        <h4>Owner Contact</h4>
+        <div id="det-owner-contact" class="contact-list" style="font-size:0.85rem; margin-bottom:14px;"></div>
+
+        <h4>Location Map View</h4>
+        <iframe id="det-map" class="map-frame" src="" loading="lazy"></iframe>
+
+        <div style="background:var(--primary-light); border:1px solid #c7d2fe; padding:14px; border-radius:8px; margin-top:14px;">
+          <div style="display:flex; justify-content:space-between; font-weight:bold; font-size:1.05rem; color:var(--primary);">
+            <span>Monthly Rent</span>
+            <span id="det-calculated-total">₹0</span>
+          </div>
+          <div id="det-discount-banner" class="hidden" style="margin-top:6px; padding:6px 10px; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:6px; color:#047857; font-size:0.8rem; font-weight:700;"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" onclick="closeModal('modal-pg-details')"><i data-lucide="x" style="width:14px;height:14px;display:inline-block;vertical-align:middle;margin-right:4px;"></i>Close</button>
+        <button class="btn btn-primary" onclick="initiateUserBookingPayment()">Proceed to Book Room</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RESIDENT BOOKING DETAILS MODAL -->
+  <div id="modal-booking-details" class="modal-backdrop hidden" style="z-index: 9500;">
+    <div class="modal" style="max-width: 520px;">
+      <div class="modal-header">
+        <div>
+          <h3 style="display:flex; align-items:center; gap:8px;"><i data-lucide="user-check" style="width:20px;height:20px;color:var(--primary);"></i> Resident Booking Details</h3>
+          <p style="font-size: 0.78rem; color: var(--muted); margin-top: 2px;">Details will be verified and provided to the PG Owner upon room check-in.</p>
+        </div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal('modal-booking-details')"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body" style="padding-top: 10px;">
+        <!-- PG Property Summary -->
+        <div style="background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+          <div>
+            <strong id="booking-modal-pg-title" style="font-size: 0.95rem; color: var(--text);">Property Name</strong>
+            <p id="booking-modal-pg-sub" style="font-size: 0.78rem; color: var(--muted); margin-top: 2px;">Room Type · Location</p>
+          </div>
+          <div style="text-align: right;">
+            <span id="booking-modal-pg-rent" style="font-weight: 800; font-size: 1.05rem; color: var(--primary);">₹0/mo</span>
+            <p style="font-size: 0.75rem; color: #047857; font-weight: 700; margin-top: 2px;">No Brokerage · ₹0 Platform Fee</p>
+          </div>
+        </div>
+
+        <form id="booking-resident-form" onsubmit="submitBookingResidentDetails(event)">
+          <div class="form-group">
+            <label for="booking-resident-name">Full Name <span style="color:var(--danger)">*</span></label>
+            <input type="text" id="booking-resident-name" class="form-control" placeholder="Enter your full name as per Govt ID proof" required autocomplete="name">
+          </div>
+
+          <div class="booking-two-col" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+            <div class="form-group">
+              <label for="booking-resident-phone">Mobile Number <span style="color:var(--danger)">*</span></label>
+              <input type="tel" id="booking-resident-phone" class="form-control" placeholder="10-digit mobile number" required pattern="[0-9]{10}" maxlength="10" autocomplete="tel">
+            </div>
+            <div class="form-group">
+              <label for="booking-resident-native">Native / Hometown <span style="color:var(--danger)">*</span></label>
+              <input type="text" id="booking-resident-native" class="form-control" placeholder="e.g. Madurai, Coimbatore" required>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="booking-resident-purpose">Purpose of Stay <span style="color:var(--danger)">*</span></label>
+            <select id="booking-resident-purpose" class="form-control" required>
+              <option value="IT / Software Professional">IT / Software Professional</option>
+              <option value="College / Higher Education Student">College / Higher Education Student</option>
+              <option value="Job / Working Professional">Job / Working Professional</option>
+              <option value="Internship / Industrial Training">Internship / Industrial Training</option>
+              <option value="Competitive Exam Preparation (UPSC/GATE/TNPSC)">Competitive Exam Preparation (UPSC/GATE/TNPSC)</option>
+              <option value="Medical / Hospital Purpose">Medical / Hospital Purpose</option>
+              <option value="Relocation / Temporary Stay">Relocation / Temporary Stay</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="booking-resident-reason">Why Needed to Stay &amp; Reason <span style="color:var(--danger)">*</span></label>
+            <textarea id="booking-resident-reason" class="form-control" rows="2" placeholder="Briefly describe your need (e.g. Joined Zoho as Software Engineer, need clean stay near office for 6 months)" required></textarea>
+            <p style="font-size: 0.72rem; color: var(--muted); margin-top: 3px;"><i data-lucide="shield-check" style="width:12px;height:12px;display:inline;vertical-align:middle;"></i> Shared directly with the PG owner for transparent verification and check-in pass generation.</p>
+          </div>
+
+          <div class="modal-footer" style="padding: 12px 0 0; margin-top: 14px; border-top: 1px solid var(--border);">
+            <button type="button" class="btn btn-outline" onclick="closeModal('modal-booking-details')">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="btn-submit-booking-details">Continue to Payment &rarr;</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- OWNER TERMS & CONDITIONS ACCEPTANCE MODAL BEFORE ADDING PROPERTY -->
+  <div id="modal-owner-terms-agreement" class="modal-backdrop hidden" style="z-index: 10000;">
+    <div class="modal" style="max-width: 620px;">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="background: #eef2ff; color: var(--primary); width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center; justify-content: center;">
+            <i data-lucide="shield-check" style="width: 20px; height: 20px;"></i>
+          </div>
+          <div>
+            <h3 style="font-size: 1.15rem; margin: 0;">PG Owner Listing Terms & Guidelines</h3>
+            <p style="font-size: 0.78rem; color: var(--muted); margin: 0;">Required step before adding accommodation details</p>
+          </div>
+        </div>
+        <i data-lucide="x" style="cursor: pointer;" onclick="closeModal('modal-owner-terms-agreement')"></i>
+      </div>
+      <div class="modal-body" style="line-height: 1.6; font-size: 0.88rem; color: #334155;">
+        <div style="background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 14px;">
+          <h4 style="color: var(--primary); font-size: 0.95rem; margin-bottom: 8px;">Mandatory Owner Obligations:</h4>
+          <ul style="margin-left: 20px; color: var(--muted); font-size: 0.84rem; display: grid; gap: 6px;">
+            <li><strong>Authentic Pricing:</strong> Declared rent and deposit must match actual charges with no hidden fees.</li>
+            <li><strong>Real Photos:</strong> Images must show actual rooms, beds, and bathroom cleanliness.</li>
+            <li><strong>Admin Audit &amp; Review:</strong> All registered PGs require a reduced <strong>₹9 Launch Offer</strong> listing registration fee (down from ₹199) and must be approved by PgHub Admin before going live on the resident portal.</li>
+            <li><strong>Hygiene & Safety:</strong>  Hygiene Environment, Drinking water, and safety standards and measures.</li>
+            <li><strong>Owner Authority:</strong> You confirm that you are the lawful owner or authorized property manager.</li>
+          </ul>
+        </div>
+
+        <p style="font-size: 0.82rem; color: var(--muted);">By agreeing, you accept full responsibility for the accuracy of your listing and consent to platform verification.</p>
+
+        <div class="auth-terms" style="background: #eff6ff; border: 1px solid #bfdbfe; padding: 12px; border-radius: 8px; margin-top: 14px;">
+          <input type="checkbox" id="owner-pre-add-terms-agree" onchange="toggleProceedAddPgBtn()">
+          <label for="owner-pre-add-terms-agree" style="font-size: 0.85rem; color: #1e3a8a;">
+            I have read, understood, and agree to the <strong>PG Owner Terms and Conditions</strong> and Listing Guidelines.
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer" style="background: #f8fafc; border-top: 1px solid var(--border); padding: 12px 18px; display: flex; justify-content: flex-end; gap: 10px;">
+        <button type="button" class="btn btn-outline" onclick="closeModal('modal-owner-terms-agreement')">Cancel</button>
+        <button type="button" id="btn-proceed-add-pg" class="btn btn-primary" disabled onclick="confirmTermsAndOpenAddPg()">
+          Agree & Proceed to Add Property <i data-lucide="arrow-right" style="width: 14px; height: 14px; margin-left: 4px;"></i>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- OWNER: ADD/EDIT PG FORM WITH 3 IMAGES POLICY & DURATION OPTIONS -->
+  <div id="modal-owner-add-pg" class="modal-backdrop hidden">
+    <div class="modal" style="max-width: 600px;">
+      <div class="modal-header">
+        <h3 id="owner-add-modal-title">Submit Property for Review</h3>
+        <i data-lucide="x" style="cursor: pointer;" onclick="closeModal('modal-owner-add-pg')"></i>
+      </div>
+      <div class="modal-body">
+        <form id="add-pg-form" onsubmit="handleOwnerAddPgSubmit(event)">
+          <input type="hidden" id="add-listing-edit-id" value="">
+          
+          <!-- 5 IMAGE SPECIFIC REQUIREMENTS GUIDELINE -->
+          <div style="background: #e0f2fe; border: 1px solid #7dd3fc; border-radius: 8px; padding: 12px; margin-bottom: 14px; font-size: 0.8rem; color: #0369a1;">
+            <strong><i data-lucide="camera"></i> Upload Guidelines (Max 3 Images):</strong>
+            <ul style="margin-left: 18px; margin-top: 4px;">
+              <li>1. Main Exterior / Entrance View</li>
+              <li>2. Bedroom / Bed arrangement</li>
+              <li>3. Attached Bathroom / Toilet cleanliness</li>
+              <li>3. Bathroom or shared facilities</li>
+            </ul>
+          </div>
+
+          <div class="form-group" style="background: #f8fafc; padding: 14px; border: 2px dashed var(--border); border-radius: 8px; text-align: center;">
+            <label style="cursor: pointer;">
+              <i data-lucide="upload-cloud" style="width: 28px; height: 28px; color: var(--primary);"></i>
+              <span style="display: block; font-weight: bold; font-size: 0.85rem; margin-top: 2px;">Upload Up to 3 Images</span>
+              <input type="file" id="add-img-files" accept="image/*" multiple class="form-control" style="margin-top: 6px;" onchange="handleMultiImageUpload(event)" required>
+            </label>
+            <div class="upload-thumb-grid" id="upload-thumb-container"></div>
+          </div>
+
+          <div class="form-group">
+            <label>PG Accommodation Title</label>
+            <input type="text" id="add-title" class="form-control" placeholder="e.g. Royal Living Luxury Men's PG" required>
+          </div>
+          <div class="form-group">
+            <label>Locality / Street</label>
+            <input type="text" id="add-area" class="form-control" placeholder="e.g. Adyar, Gandhipuram" required>
+          </div>
+          <div class="form-group">
+            <label for="add-city">City in Tamil Nadu</label>
+            <input type="text" id="add-city" list="add-city-suggestions" class="form-control" placeholder="Type city (e.g. Chennai, Coimbatore, Madurai...)" required autocomplete="off">
+            <datalist id="add-city-suggestions">
+              <option value="Chennai"></option>
+              <option value="Coimbatore"></option>
+              <option value="Madurai"></option>
+              <option value="Tiruchirappalli"></option>
+              <option value="Salem"></option>
+              <option value="Tirunelveli"></option>
+              <option value="Vellore"></option>
+              <option value="Erode"></option>
+              <option value="Thanjavur"></option>
+              <option value="Hosur"></option>
+              <option value="Dindigul"></option>
+              <option value="Kanchipuram"></option>
+              <option value="Nagercoil"></option>
+              <option value="Cuddalore"></option>
+            </datalist>
+            <small style="color:var(--muted); font-size:0.75rem;">Enter city manually or choose from suggestions.</small>
+          </div>
+
+          <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:14px; margin-bottom:14px;">
+            <h4 style="margin-bottom:10px;">Owner Contact Details</h4>
+            <div class="form-group">
+              <label>Contact Person</label>
+              <input type="text" id="add-contact-name" class="form-control" placeholder="e.g. Owner Full Name" required>
+            </div>
+            <div class="form-group">
+              <label>Phone Number</label>
+              <input type="tel" id="add-contact-phone" class="form-control" placeholder="e.g. +91 91762 87736" required>
+            </div>
+            <div class="form-group">
+              <label>Contact Email</label>
+              <input type="email" id="add-contact-email" class="form-control" placeholder="DarkGenisisApex@gmail.com" required>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label>Website Link <span style="color:var(--muted); font-weight:normal; font-size:0.8rem;">(Optional)</span></label>
+              <input type="url" id="add-contact-website" class="form-control" placeholder="https://yourproperty.com (optional)">
+            </div>
+          </div>
+
+          <!-- ROOM CATEGORY OPTIONS (MULTI-SELECT) -->
+          <div class="form-group">
+            <label>Room Category <span style="font-weight:500; color:var(--muted); font-size:0.78rem;">(Select all available room types)</span></label>
+            <div class="room-category-grid">
+              <label class="room-category-card"><strong><input type="checkbox" name="add-room-type" value="Single Room" checked onchange="toggleOwnerOtherFields()">Single room</strong><span>Private room for one resident</span></label>
+              <label class="room-category-card"><strong><input type="checkbox" name="add-room-type" value="Shared Room" onchange="toggleOwnerOtherFields()">Shared room</strong><span>Shared occupancy and common facilities</span></label>
+              <label class="room-category-card"><strong><input type="checkbox" name="add-room-type" value="Women's Only" onchange="toggleOwnerOtherFields()">Women's only</strong><span>Accommodation for women residents</span></label>
+              <label class="room-category-card"><strong><input type="checkbox" name="add-room-type" value="Bachelors Only" onchange="toggleOwnerOtherFields()">Bachelors only</strong><span>Accommodation for bachelor residents</span></label>
+              <label class="room-category-card"><strong><input type="checkbox" name="add-room-type" value="Other" onchange="toggleOwnerOtherFields()">Other</strong><span>Enter a custom room category</span></label>
+            </div>
+            <div id="add-room-type-other-wrap" class="hidden" style="margin-top: 8px;">
+              <label for="add-room-type-other">Specify room category</label>
+              <input type="text" id="add-room-type-other" class="form-control" placeholder="e.g. Studio apartment">
+            </div>
+          </div>
+
+          <div class="listing-attributes">
+            <h4>Property Categories</h4>
+            <div class="attribute-grid">
+              <div class="form-group attribute-group">
+                <label for="add-gender">Gender</label>
+                <select id="add-gender" class="form-control" onchange="toggleOwnerOtherFields()" required>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Co-Living">Co-Living</option>
+                  <option value="Other">Other</option>
+                </select>
+                <input id="add-gender-other" class="form-control hidden" style="margin-top: 8px;" type="text" placeholder="Specify gender eligibility">
+              </div>
+              <div class="form-group attribute-group">
+                <label for="add-sharing">Sharing</label>
+                <select id="add-sharing" class="form-control" onchange="toggleOwnerOtherFields()" required>
+                  <option value="Single">Single</option>
+                  <option value="Double">Double</option>
+                  <option value="Triple">Triple</option>
+                  <option value="4+ Sharing">4+ Sharing</option>
+                  <option value="Other">Other</option>
+                </select>
+                <input id="add-sharing-other" class="form-control hidden" style="margin-top: 8px;" type="text" placeholder="Specify sharing arrangement">
+              </div>
+              <div class="form-group attribute-group">
+                <label for="add-food">Food</label>
+                <select id="add-food" class="form-control" onchange="toggleOwnerOtherFields()" required>
+                  <option value="Included">Included</option>
+                  <option value="Not Included">Not Included</option>
+                  <option value="Optional">Optional</option>
+                  <option value="Other">Other</option>
+                </select>
+                <input id="add-food-other" class="form-control hidden" style="margin-top: 8px;" type="text" placeholder="Specify food arrangement">
+              </div>
+              <div class="form-group attribute-group">
+                <label for="add-target">Target Residents</label>
+                <select id="add-target" class="form-control" onchange="toggleOwnerOtherFields()" required>
+                  <option value="Students">Students</option>
+                  <option value="Working Professionals">Working Professionals</option>
+                  <option value="Both">Both</option>
+                  <option value="Other">Other</option>
+                </select>
+                <input id="add-target-other" class="form-control hidden" style="margin-top: 8px;" type="text" placeholder="Specify resident group">
+              </div>
+            </div>
+            <div class="form-group" style="margin-top: 12px;">
+              <label>Room Features <span style="color:var(--muted); font-weight:normal; font-size:0.8rem;">(Select all that apply)</span></label>
+              <div class="attribute-checks">
+                <label class="attribute-check"><input type="checkbox" name="room-feature" value="AC"> AC</label>
+                <label class="attribute-check"><input type="checkbox" name="room-feature" value="Non-AC"> Non-AC</label>
+                <label class="attribute-check"><input type="checkbox" name="room-feature" value="Attached Bathroom"> Attached Bathroom</label>
+                <label class="attribute-check"><input type="checkbox" name="room-feature" value="Common Bathroom"> Common Bathroom</label>
+                <label class="attribute-check"><input type="checkbox" name="room-feature" value="Balcony / Window View"> Balcony / Window View</label>
+                <label class="attribute-check"><input type="checkbox" name="room-feature" value="Wardrobe / Cupboard"> Wardrobe / Cupboard</label>
+                <label class="attribute-check"><input type="checkbox" name="room-feature" value="Study Table & Chair"> Study Table & Chair</label>
+                <label class="attribute-check"><input type="checkbox" name="room-feature" value="Geyser / Hot Water"> Geyser / Hot Water</label>
+                <label class="attribute-check"><input type="checkbox" name="room-feature" value="Bed with Mattress"> Bed with Mattress</label>
+                <label class="attribute-check"><input id="add-feature-other-toggle" type="checkbox" name="room-feature" value="Other" onchange="toggleOwnerOtherFields()"> Other</label>
+              </div>
+              <input id="add-feature-other" class="form-control hidden" style="margin-top: 8px;" type="text" placeholder="Specify another room feature">
+            </div>
+            <div class="form-group" style="margin-bottom: 0;">
+              <label>Facilities & Amenities <span style="color:var(--muted); font-weight:normal; font-size:0.8rem;">(Select all that apply)</span></label>
+              <div class="attribute-checks">
+                <label class="attribute-check"><input type="checkbox" name="facility" value="High-speed Wi-Fi"> High-speed Wi-Fi</label>
+                <label class="attribute-check"><input type="checkbox" name="facility" value="3-Time Homely Food"> 3-Time Homely Food</label>
+                <label class="attribute-check"><input type="checkbox" name="facility" value="Laundry / Washing Machine"> Laundry / Washing Machine</label>
+                <label class="attribute-check"><input type="checkbox" name="facility" value="24/7 Power Backup"> 24/7 Power Backup</label>
+                <label class="attribute-check"><input type="checkbox" name="facility" value="CCTV Surveillance"> CCTV Surveillance</label>
+                <label class="attribute-check"><input type="checkbox" name="facility" value="RO Drinking Water"> RO Drinking Water</label>
+                <label class="attribute-check"><input type="checkbox" name="facility" value="Daily Housekeeping"> Daily Housekeeping</label>
+                <label class="attribute-check"><input type="checkbox" name="facility" value="Parking"> Parking</label>
+                <label class="attribute-check"><input type="checkbox" name="facility" value="Biometric Security"> Biometric Security</label>
+                <label class="attribute-check"><input type="checkbox" name="facility" value="Refrigerator"> Refrigerator</label>
+                <label class="attribute-check"><input type="checkbox" name="facility" value="Self Cooking Kitchen"> Self Cooking Kitchen</label>
+                <label class="attribute-check"><input type="checkbox" name="facility" value="Lift / Elevator"> Lift / Elevator</label>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap:12px; align-items:end; margin-bottom:14px;">
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="add-price">Monthly Rent (₹)</label>
+              <input type="number" id="add-price" class="form-control" placeholder="9000" min="500" oninput="updateOwnerDiscountPreview()" required>
+            </div>
+            <div id="owner-discounted-rent-preview" style="padding:9px 12px; border:1px solid #cbd5e1; border-radius:8px; background:#f8fafc; min-height:42px; display:flex; flex-direction:column; justify-content:center;">
+              <div style="font-size:0.7rem; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.03em;">Discounted 1st-Stay Rent</div>
+              <div style="font-size:0.9rem; font-weight:800; color:#047857;">No discount (0%)</div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>First-Time Booking Discount Offer <span style="color:var(--muted); font-weight:normal; font-size:0.8rem;">(Optional — applies only when registering through PgHub for this PG for the first time)</span></label>
+            <div style="display:grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap:8px;" id="discount-offer-cards">
+              <div class="plan-card selected-discount" role="button" tabindex="0" data-discount="0" onclick="selectDiscountOffer(0)" style="border:2px solid #059669; border-radius:8px; padding:8px 6px; text-align:center; cursor:pointer; background:#ecfdf5; box-shadow:0 0 0 2px rgba(5,150,105,0.16); user-select:none;">
+                <div style="font-weight:800; font-size:0.86rem; color:var(--text);">0%</div>
+                <div style="font-size:0.68rem; color:var(--muted);">No Offer</div>
+              </div>
+              <div class="plan-card" role="button" tabindex="0" data-discount="2" onclick="selectDiscountOffer(2)" style="border:2px solid var(--border); border-radius:8px; padding:8px 6px; text-align:center; cursor:pointer; background:#ffffff; user-select:none;">
+                <div style="font-weight:800; font-size:0.9rem; color:#047857;">2% OFF</div>
+                <div style="font-size:0.68rem; color:var(--muted);">1st Stay</div>
+              </div>
+              <div class="plan-card" role="button" tabindex="0" data-discount="5" onclick="selectDiscountOffer(5)" style="border:2px solid var(--border); border-radius:8px; padding:8px 6px; text-align:center; cursor:pointer; background:#ffffff; user-select:none;">
+                <div style="font-weight:800; font-size:0.9rem; color:#047857;">5% OFF</div>
+                <div style="font-size:0.68rem; color:var(--muted);">1st Stay</div>
+              </div>
+              <div class="plan-card" role="button" tabindex="0" data-discount="10" onclick="selectDiscountOffer(10)" style="border:2px solid var(--border); border-radius:8px; padding:8px 6px; text-align:center; cursor:pointer; background:#ffffff; user-select:none;">
+                <div style="font-weight:800; font-size:0.9rem; color:#047857;">10% OFF</div>
+                <div style="font-size:0.68rem; color:var(--muted);">1st Stay</div>
+              </div>
+              <div class="plan-card" role="button" tabindex="0" data-discount="20" onclick="selectDiscountOffer(20)" style="border:2px solid var(--border); border-radius:8px; padding:8px 6px; text-align:center; cursor:pointer; background:#ffffff; user-select:none;">
+                <div style="font-weight:800; font-size:0.9rem; color:#047857;">20% OFF</div>
+                <div style="font-size:0.68rem; color:var(--muted);">1st Stay</div>
+              </div>
+            </div>
+            <input type="hidden" id="add-discount" value="0">
+          </div>
+
+          <!-- LISTING PLAN SELECTION -->
+          <div id="owner-add-plan-section" style="margin: 18px 0 0; padding: 16px; background: #f8fafc; border: 1px solid var(--border); border-radius: 10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom: 12px;">
+              <h4 style="margin: 0; font-size: 0.95rem; display:flex; align-items:center; gap:6px;"><i data-lucide="calendar" style="width:16px;height:16px;color:var(--primary);"></i> Choose Listing Duration</h4>
+              <span class="badge badge-success" style="font-size:0.68rem; padding:4px 9px;"><i data-lucide="sparkles" style="width:11px;height:11px;"></i> Launching Offer &bull; Limited Time</span>
+            </div>
+            <div style="display:grid; grid-template-columns: repeat(2,1fr); gap:8px;" id="listing-plan-cards">
+              <div class="plan-card" role="button" tabindex="0" data-plan="month_1" onclick="selectListingPlan('month_1')" style="border:2px solid var(--border); border-radius:8px; padding:10px 12px; cursor:pointer; transition:all 0.18s; position:relative; user-select:none; background:#ffffff;">
+                <span style="position:absolute; top:-1px; right:8px; background:#047857; color:#fff; font-size:0.6rem; font-weight:700; padding:2px 6px; border-radius:0 0 6px 6px;">LAUNCHING OFFER</span>
+                <div style="font-weight:700; font-size:0.9rem;">1 Month</div>
+                <div style="font-size:1.1rem; font-weight:800; color:var(--primary);">₹9 <s style="font-size:0.75rem; color:var(--muted); font-weight:500;">₹49</s></div>
+                <div style="font-size:0.72rem; color:#047857; margin-top:2px;">Launching Offer</div>
+              </div>
+              <div class="plan-card selected-plan" role="button" tabindex="0" data-plan="month_3" onclick="selectListingPlan('month_3')" style="border:2px solid var(--primary); border-radius:8px; padding:10px 12px; cursor:pointer; background:#eef2ff; box-shadow:0 0 0 3px rgba(79,70,229,0.18); transition:all 0.18s; user-select:none;">
+                <div style="font-weight:700; font-size:0.9rem;">3 Months</div>
+                <div style="font-size:1.1rem; font-weight:800; color:var(--primary);">₹29 <s style="font-size:0.75rem; color:var(--muted); font-weight:500;">₹129</s></div>
+                <div style="font-size:0.72rem; color:#16a34a; margin-top:2px;">Launching Offer &bull; Popular</div>
+              </div>
+              <div class="plan-card" role="button" tabindex="0" data-plan="month_6" onclick="selectListingPlan('month_6')" style="border:2px solid var(--border); border-radius:8px; padding:10px 12px; cursor:pointer; transition:all 0.18s; user-select:none; background:#ffffff;">
+                <div style="font-weight:700; font-size:0.9rem;">6 Months</div>
+                <div style="font-size:1.1rem; font-weight:800; color:var(--primary);">₹59 <s style="font-size:0.75rem; color:var(--muted); font-weight:500;">₹229</s></div>
+                <div style="font-size:0.72rem; color:#16a34a; margin-top:2px;">Launching Offer</div>
+              </div>
+              <div class="plan-card" role="button" tabindex="0" data-plan="month_12" onclick="selectListingPlan('month_12')" style="border:2px solid var(--border); border-radius:8px; padding:10px 12px; cursor:pointer; transition:all 0.18s; position:relative; user-select:none; background:#ffffff;">
+                <span style="position:absolute; top:-1px; right:8px; background:#16a34a; color:#fff; font-size:0.62rem; font-weight:700; padding:2px 7px; border-radius:0 0 6px 6px;">BEST VALUE</span>
+                <div style="font-weight:700; font-size:0.9rem;">1 Year</div>
+                <div style="font-size:1.1rem; font-weight:800; color:var(--primary);">₹99 <s style="font-size:0.75rem; color:var(--muted); font-weight:500;">₹399</s></div>
+                <div style="font-size:0.72rem; color:#16a34a; margin-top:2px;">Launching Offer</div>
+              </div>
+            </div>
+            <input type="hidden" id="listing-plan-select" value="month_3">
+
+            <!-- FEATURING ADD-ON -->
+            <div style="margin-top:14px; padding-top:14px; border-top:1px dashed var(--border);">
+              <h4 style="margin-bottom:10px; font-size:0.9rem; display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><i data-lucide="star" style="width:15px;height:15px;color:#f59e0b;"></i> Feature On Add-on <span style="font-weight:400; font-size:0.78rem; color:var(--muted);">(1, 2, or 3 Months &bull; Launching Offer)</span></h4>
+              <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px;" id="featuring-plan-cards">
+                <div class="plan-card selected-feat" role="button" tabindex="0" data-feat="" onclick="selectFeaturingPlan('')" style="border:2px solid #f59e0b; border-radius:8px; padding:8px 10px; cursor:pointer; background:#fffbeb; box-shadow:0 0 0 3px rgba(245,158,11,0.18); user-select:none;">
+                  <div style="font-weight:700; font-size:0.8rem;">No Feature</div>
+                  <div style="font-size:0.95rem; font-weight:800; color:var(--muted);">₹0</div>
+                </div>
+                <div class="plan-card" role="button" tabindex="0" data-feat="feat_1m" onclick="selectFeaturingPlan('feat_1m')" style="border:2px solid var(--border); border-radius:8px; padding:8px 10px; cursor:pointer; user-select:none; background:#ffffff;">
+                  <div style="font-weight:700; font-size:0.8rem;">1 Month</div>
+                  <div style="font-size:0.95rem; font-weight:800; color:#f59e0b;">₹49 <s style="font-size:0.7rem; color:var(--muted); font-weight:500;">₹149</s></div>
+                </div>
+                <div class="plan-card" role="button" tabindex="0" data-feat="feat_2m" onclick="selectFeaturingPlan('feat_2m')" style="border:2px solid var(--border); border-radius:8px; padding:8px 10px; cursor:pointer; user-select:none; background:#ffffff;">
+                  <div style="font-weight:700; font-size:0.8rem;">2 Months</div>
+                  <div style="font-size:0.95rem; font-weight:800; color:#f59e0b;">₹89 <s style="font-size:0.7rem; color:var(--muted); font-weight:500;">₹249</s></div>
+                </div>
+                <div class="plan-card" role="button" tabindex="0" data-feat="feat_3m" onclick="selectFeaturingPlan('feat_3m')" style="border:2px solid var(--border); border-radius:8px; padding:8px 10px; cursor:pointer; user-select:none; background:#ffffff;">
+                  <div style="font-weight:700; font-size:0.8rem;">3 Months</div>
+                  <div style="font-size:0.95rem; font-weight:800; color:#f59e0b;">₹129 <s style="font-size:0.7rem; color:var(--muted); font-weight:500;">₹349</s></div>
+                </div>
+              </div>
+              <input type="hidden" id="featuring-plan-select" value="">
+            </div>
+
+            <!-- TOTAL SUMMARY -->
+            <div style="margin-top:12px; padding:10px 12px; background:#fff; border:1px solid var(--border); border-radius:8px; display:flex; justify-content:space-between; align-items:center;">
+              <span style="font-size:0.85rem; color:var(--muted);">Total to pay <small style="color:#047857; font-weight:700;">(Launching Offer)</small>:</span>
+              <span id="listing-total-display" style="font-size:1.3rem; font-weight:900; color:var(--primary);">₹29</span>
+            </div>
+            <p style="margin-top:8px; font-size:0.78rem; color:var(--muted);"><i data-lucide="info" style="width:12px;height:12px;display:inline;vertical-align:middle;"></i> After payment, your listing is submitted for Admin review and goes live once approved.</p>
+          </div>
+
+          <div class="form-group">
+            <label>Other Facilities (Optional)</label>
+            <input type="text" id="add-facilities" class="form-control" placeholder="Gym, Indoor Games, Library Desk">
+          </div>
+          <div class="form-group">
+            <label>House Rules</label>
+            <textarea id="add-rules" class="form-control" rows="2" placeholder="e.g. Gate closes at 10 PM. Visitors allowed in lounge." required></textarea>
+          </div>
+          <div class="form-group">
+            <label>Property Star Rating (Select 1 to 5)</label>
+            <div class="rating-choices-row" id="pg-listing-star-picker" role="radiogroup" aria-label="Select property star rating from 1 to 5">
+              <button type="button" class="rating-choice-btn" data-val="1" onclick="setPgListingRating(1)"><span>1</span> &#9733;</button>
+              <button type="button" class="rating-choice-btn" data-val="2" onclick="setPgListingRating(2)"><span>2</span> &#9733;</button>
+              <button type="button" class="rating-choice-btn" data-val="3" onclick="setPgListingRating(3)"><span>3</span> &#9733;</button>
+              <button type="button" class="rating-choice-btn" data-val="4" onclick="setPgListingRating(4)"><span>4</span> &#9733;</button>
+              <button type="button" class="rating-choice-btn active" data-val="5" onclick="setPgListingRating(5)"><span>5</span> &#9733;</button>
+            </div>
+            <input type="hidden" id="add-rating" value="5">
+          </div>
+          <div class="form-group">
+            <label>Resident Review Snippet</label>
+            <input type="text" id="add-reviews" class="form-control" placeholder="e.g. Clean rooms and great food quality!" required>
+          </div>
+
+          <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 16px; font-size: 1rem; padding: 12px;" id="owner-add-submit-btn">
+            <i data-lucide="credit-card" style="width: 18px; height: 18px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i> Proceed to Payment &amp; Submit for Admin Review
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- OWNER LISTING RENEWAL MODAL -->
+  <div id="modal-renew-listing" class="modal-backdrop hidden">
+    <div class="modal" style="max-width: 520px;">
+      <div class="modal-header">
+        <h3><i data-lucide="refresh-cw" style="color:var(--primary); width:20px; height:20px;"></i> Renew Listing Plan</h3>
+        <i data-lucide="x" style="cursor: pointer;" onclick="closeModal('modal-renew-listing')"></i>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="renew-pg-id" value="">
+        <div id="renew-pg-summary" style="background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px;"></div>
+
+        <label style="font-size:0.84rem; font-weight:700; display:block; margin-bottom:8px;">Select Renewal Duration <span class="badge badge-success" style="font-size:0.7rem;">Launching Offer</span></label>
+        <div id="renew-plan-cards" style="display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; margin-bottom:14px;">
+          <div class="plan-card" role="button" tabindex="0" data-renew-plan="month_1" onclick="selectRenewPlan('month_1')" style="border:2px solid var(--border); border-radius:8px; padding:10px; cursor:pointer; background:#ffffff;">
+            <div style="font-weight:700; font-size:0.84rem;">1 Month</div>
+            <div style="font-size:1rem; font-weight:800; color:var(--primary);">₹9</div>
+          </div>
+          <div class="plan-card selected-plan" role="button" tabindex="0" data-renew-plan="month_3" onclick="selectRenewPlan('month_3')" style="border:2px solid var(--primary); border-radius:8px; padding:10px; cursor:pointer; background:#eef2ff;">
+            <div style="font-weight:700; font-size:0.84rem;">3 Months <span class="badge badge-info" style="font-size:0.65rem;">Popular</span></div>
+            <div style="font-size:1rem; font-weight:800; color:var(--primary);">₹29</div>
+          </div>
+          <div class="plan-card" role="button" tabindex="0" data-renew-plan="month_6" onclick="selectRenewPlan('month_6')" style="border:2px solid var(--border); border-radius:8px; padding:10px; cursor:pointer; background:#ffffff;">
+            <div style="font-weight:700; font-size:0.84rem;">6 Months</div>
+            <div style="font-size:1rem; font-weight:800; color:var(--primary);">₹59</div>
+          </div>
+          <div class="plan-card" role="button" tabindex="0" data-renew-plan="month_12" onclick="selectRenewPlan('month_12')" style="border:2px solid var(--border); border-radius:8px; padding:10px; cursor:pointer; background:#ffffff;">
+            <div style="font-weight:700; font-size:0.84rem;">1 Year <span class="badge badge-success" style="font-size:0.65rem;">Best Value</span></div>
+            <div style="font-size:1rem; font-weight:800; color:var(--primary);">₹99</div>
+          </div>
+        </div>
+        <input type="hidden" id="renew-plan-select" value="month_3">
+
+        <label style="font-size:0.84rem; font-weight:700; display:block; margin-bottom:8px;">Optional Feature On Add-on</label>
+        <div id="renew-featuring-cards" style="display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; margin-bottom:16px;">
+          <div class="plan-card selected-plan" role="button" tabindex="0" data-renew-feat="" onclick="selectRenewFeaturing('')" style="border:2px solid #f59e0b; border-radius:8px; padding:8px; cursor:pointer; background:#fffbeb;">
+            <div style="font-weight:700; font-size:0.78rem;">Keep Current</div>
+            <div style="font-size:0.85rem; font-weight:800; color:var(--muted);">₹0</div>
+          </div>
+          <div class="plan-card" role="button" tabindex="0" data-renew-feat="feat_1m" onclick="selectRenewFeaturing('feat_1m')" style="border:2px solid var(--border); border-radius:8px; padding:8px; cursor:pointer; background:#ffffff;">
+            <div style="font-weight:700; font-size:0.78rem;">1 Month</div>
+            <div style="font-size:0.85rem; font-weight:800; color:#d97706;">+₹49</div>
+          </div>
+          <div class="plan-card" role="button" tabindex="0" data-renew-feat="feat_2m" onclick="selectRenewFeaturing('feat_2m')" style="border:2px solid var(--border); border-radius:8px; padding:8px; cursor:pointer; background:#ffffff;">
+            <div style="font-weight:700; font-size:0.78rem;">2 Months</div>
+            <div style="font-size:0.85rem; font-weight:800; color:#d97706;">+₹89</div>
+          </div>
+          <div class="plan-card" role="button" tabindex="0" data-renew-feat="feat_3m" onclick="selectRenewFeaturing('feat_3m')" style="border:2px solid var(--border); border-radius:8px; padding:8px; cursor:pointer; background:#ffffff;">
+            <div style="font-weight:700; font-size:0.78rem;">3 Months</div>
+            <div style="font-size:0.85rem; font-weight:800; color:#d97706;">+₹129</div>
+          </div>
+        </div>
+        <input type="hidden" id="renew-featuring-select" value="">
+
+        <div style="background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <div style="font-size: 0.78rem; color: #4338ca; font-weight: 700;">New Validity End Date</div>
+            <strong id="renew-new-expiry-preview" style="font-size: 0.95rem; color: #1e1b4b;">—</strong>
+          </div>
+          <div style="text-align: right;">
+            <div style="font-size: 0.78rem; color: var(--muted); font-weight: 600;">Total Renewal Fee</div>
+            <strong id="renew-total-display" style="font-size: 1.3rem; color: var(--primary);">₹29</strong>
+          </div>
+        </div>
+
+        <button type="button" class="btn btn-primary" style="width: 100%; padding: 12px;" onclick="submitOwnerRenewalPayment()">
+          <i data-lucide="credit-card" style="width: 16px; height: 16px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i> Proceed to Payment &amp; Renew Listing
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- OWNER STANDALONE FEATURE-ON MODAL -->
+  <div id="modal-feature-listing" class="modal-backdrop hidden">
+    <div class="modal" style="max-width: 500px;">
+      <div class="modal-header">
+        <h3><i data-lucide="zap" style="color:#f59e0b; width:20px; height:20px;"></i> Feature On Your Listing</h3>
+        <button type="button" aria-label="Close Feature On Modal" onclick="closeModal('modal-feature-listing')" style="background:none;border:none;cursor:pointer;padding:4px;display:flex;align-items:center;"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="feature-pg-id" value="">
+        <div id="feature-pg-summary" style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px;"></div>
+
+        <label style="font-size:0.84rem; font-weight:700; display:block; margin-bottom:8px;">Select Feature On Duration <span class="badge badge-success" style="font-size:0.7rem;">Launching Offer</span></label>
+        <div id="standalone-feature-cards" style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-bottom:16px;">
+          <div class="plan-card selected-feat" role="button" tabindex="0" data-standalone-feat="feat_1m" onclick="selectStandaloneFeaturePlan('feat_1m')" style="border:2px solid #f59e0b; border-radius:8px; padding:10px; cursor:pointer; background:#fffbeb;">
+            <div style="font-weight:700; font-size:0.86rem;">1 Month</div>
+            <div style="font-size:1.05rem; font-weight:800; color:#d97706;">₹49 <s style="font-size:0.72rem;color:var(--muted);font-weight:500;">₹149</s></div>
+          </div>
+          <div class="plan-card" role="button" tabindex="0" data-standalone-feat="feat_2m" onclick="selectStandaloneFeaturePlan('feat_2m')" style="border:2px solid var(--border); border-radius:8px; padding:10px; cursor:pointer; background:#ffffff;">
+            <div style="font-weight:700; font-size:0.86rem;">2 Months</div>
+            <div style="font-size:1.05rem; font-weight:800; color:#d97706;">₹89 <s style="font-size:0.72rem;color:var(--muted);font-weight:500;">₹249</s></div>
+          </div>
+          <div class="plan-card" role="button" tabindex="0" data-standalone-feat="feat_3m" onclick="selectStandaloneFeaturePlan('feat_3m')" style="border:2px solid var(--border); border-radius:8px; padding:10px; cursor:pointer; background:#ffffff;">
+            <div style="font-weight:700; font-size:0.86rem;">3 Months</div>
+            <div style="font-size:1.05rem; font-weight:800; color:#d97706;">₹129 <s style="font-size:0.72rem;color:var(--muted);font-weight:500;">₹349</s></div>
+          </div>
+        </div>
+        <input type="hidden" id="standalone-feature-select" value="feat_1m">
+
+        <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <div style="font-size: 0.78rem; color: #92400e; font-weight: 700;">Featured Boost Valid Until</div>
+            <strong id="standalone-feature-expiry-preview" style="font-size: 0.95rem; color: #78350f;">—</strong>
+          </div>
+          <div style="text-align: right;">
+            <div style="font-size: 0.78rem; color: var(--muted); font-weight: 600;">Feature On Fee (Launch Offer)</div>
+            <strong id="standalone-feature-total-display" style="font-size: 1.3rem; color: #d97706;">₹49</strong>
+          </div>
+        </div>
+
+        <button type="button" class="btn btn-accent" style="width: 100%; padding: 12px;" onclick="submitOwnerFeaturePayment()">
+          <i data-lucide="zap" style="width: 16px; height: 16px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i> Proceed to Payment &amp; Feature On Listing
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- UNIVERSAL PAYMENT GATEWAY MODAL -->
+  <div id="modal-payment-gateway" class="modal-backdrop hidden">
+    <div class="modal" style="max-width: 480px;">
+      <div class="modal-header">
+        <h3><i data-lucide="shield-check" style="color:var(--primary); width:20px; height:20px;"></i> PgHub Secure Checkout</h3>
+        <i data-lucide="x" style="cursor: pointer;" onclick="closeModal('modal-payment-gateway')"></i>
+      </div>
+      <div class="modal-body">
+        <!-- ORDER SUMMARY & PRICE -->
+        <div style="background: #f8fafc; padding: 14px 16px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <p style="font-size: 0.82rem; color: var(--muted); margin:0;" id="pmt-purpose">Purpose: Room Booking</p>
+            <span style="background: #eef2ff; color: var(--primary); font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 6px;">
+              <i data-lucide="shield-check" style="width:11px;height:11px;display:inline;vertical-align:middle;"></i> Razorpay
+            </span>
+          </div>
+          <div id="pmt-breakdown"></div>
+          <h2 style="color: var(--primary); font-size: 1.8rem; margin: 6px 0 0;" id="pmt-amount-display">₹0</h2>
+          <div id="pmt-resident-summary" class="hidden" style="margin-top:8px; padding-top:8px; border-top:1px dashed var(--border); font-size:0.78rem; color:var(--text);"></div>
+        </div>
+
+        <input type="hidden" id="selected-pmt-method" value="razor">
+
+        <!-- PAYMENT TERMS & CONDITIONS -->
+        <div style="background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px;">
+          <h4 style="font-size: 0.92rem; font-weight: 700; color: #1e293b; margin: 0 0 8px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;">
+            <span style="display: flex; align-items: center; gap: 6px;">
+              <i data-lucide="file-text" style="width: 15px; height: 15px; color: var(--primary);"></i> PgHub Payment &amp; Booking Terms
+            </span>
+            <span style="font-size: 0.70rem; color: #10b981; font-weight: 700; background: #ecfdf5; padding: 2px 7px; border-radius: 4px; border: 1px solid #a7f3d0;">Verified</span>
+          </h4>
+          
+          <p style="font-size: 0.77rem; color: #475569; margin-bottom: 8px; line-height: 1.45;">
+            PgHub (operated by Dark Genesis Apex) connects students and working professionals with verified paying guest providers across Tamil Nadu.
+          </p>
+
+          <ol style="margin: 0; padding-left: 18px; font-size: 0.75rem; color: #475569; line-height: 1.5;">
+            <li><strong>Authorized Checkout:</strong> Payments settle directly through Razorpay for a verified PgHub room reservation or PG owner listing plan.</li>
+            <li><strong>Pre-Payment Review:</strong> Verify property location, monthly rent, room category, and house rules before proceeding.</li>
+            <li><strong>Booking Confirmation &amp; Proof:</strong> Once Razorpay payment succeeds, PgHub generates an official Online Room Booking Proof (PDF) to present .</li>
+            <li><strong>Cancellations &amp; Refunds:</strong> Deposits, cancellations, and refunds follow the property house rules and applicable payment terms.</li>
+            <li><strong>Direct Stay Obligations:</strong> Stay facilities and occupancy agreements are fulfilled directly by the property provider.</li>
+            <li><strong>Customer Support:</strong> For payment or booking assistance, contact <a href="mailto:DarkGenisisApex@gmail.com" style="color:var(--primary); font-weight:600;">DarkGenisisApex@gmail.com</a> or <a href="tel:+919176287736" style="color:var(--primary); font-weight:600;">+91 9176287736</a>.</li>
+            <li><strong>Agreement:</strong> Completing checkout confirms acceptance of PgHub's Terms and Conditions, Privacy Policy, and Razorpay terms.</li>
+          </ol>
+
+          <!-- Support Contact & Links Bar -->
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border);">
+            <div style="font-size: 0.74rem; color: var(--muted);">
+              <i data-lucide="phone" style="width: 12px; height: 12px; display: inline-block; vertical-align: middle;"></i> <strong>+91 9176287736</strong> &bull; DarkGenisisApex@gmail.com
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <a href="#" onclick="openTermsModal('resident'); return false;" style="font-size: 0.74rem; color: var(--primary); font-weight: 600; text-decoration: underline;">📄 Terms</a>
+              <a href="#" onclick="openPrivacyModal(); return false;" style="font-size: 0.74rem; color: var(--primary); font-weight: 600; text-decoration: underline;">🔒 Privacy</a>
+            </div>
+          </div>
+        </div>
+
+        <label class="terms-check" style="font-size: 0.82rem; display: flex; align-items: flex-start; gap: 8px; cursor: pointer; margin-bottom: 14px;">
+          <input type="checkbox" id="payment-terms" checked required style="margin-top: 3px;">
+          <span>I agree to the <a href="#" onclick="openTermsModal('resident'); return false;" style="color: var(--primary); text-decoration: underline;">PgHub Payment Terms</a> and <a href="#" onclick="openPrivacyModal(); return false;" style="color: var(--primary); text-decoration: underline;">Privacy Policy</a>.</span>
+        </label>
+
+        <!-- PRIMARY NORMAL RAZORPAY PAYMENT BUTTON -->
+        <button type="button" class="btn btn-primary" id="btn-confirm-gateway-pmt" onclick="processGatewayTransaction()" style="width: 100%; font-size: 1rem; padding: 13px; font-weight: 800; border-radius: 8px; box-shadow: 0 4px 14px rgba(79, 70, 229, 0.35);">
+          <i data-lucide="shield-check" style="width: 18px; height: 18px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i> Proceed to Pay via Razorpay
+        </button>
+      </div>
+      <div class="modal-footer" style="padding: 10px 16px;">
+        <button class="btn btn-outline btn-sm" onclick="closeModal('modal-payment-gateway')">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- <section id="local-advertisement" class="advertisement container" aria-label="Advertisement">
+    <div>
+      <span class="advertisement-label">Local advertising</span>
+      <h2>Reach residents across Tamil Nadu</h2>
+      <p>Promote a local service to people searching for accommodation in Chennai, Coimbatore, Madurai, and nearby cities.</p>
+    </div>
+    <a class="btn btn-accent" href="mailto:DarkGenisisApex@gmail.com?subject=PgHub%20advertising%20enquiry">Enquire about advertising</a>
+  </section> -->
+
+  <!-- SHARED FOOTER -->
+  <footer id="app-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col footer-brand-col">
+          <div class="brand" style="color: white; margin-bottom: 10px;">
+            <img src="pghub-logo.jpg" alt="PgHub logo" class="brand-logo">
+            <span class="brand-wordmark" style="color: white;">PgHub</span>
+          </div>
+          <p>Verified accommodation listings across Tamil Nadu, with transparent pricing and resident reviews.</p>
+          <p style="margin-top: 10px;">Compare your options, review property details, and confirm availability before booking.</p>
+        </div>
+        <div class="footer-col" id="footer-user-links">
+          <h4>Resident</h4>
+          <div class="footer-links">
+            <a onclick="navigateUser('home')">Home</a>
+            <a onclick="navigateUser('listings')">Browse stays</a>
+            <a onclick="navigateUser('favourites')">Saved stays</a>
+            <a onclick="navigateUser('feedback')">Feedback</a>
+            <a onclick="openAuthPage()">Sign in or create account</a>
+            </div>
+        </div>
+        <div class="footer-col hidden" id="footer-owner-links">
+          <h4>Property owner</h4>
+          <div class="footer-links">
+            <a onclick="navigateOwner('dash')">My properties</a>
+            <a onclick="openOwnerAddPgFlow()">Add a property</a>
+            <a onclick="navigateOwner('feedback')">Feedback</a>
+            <a onclick="openNotificationsModal()">Notifications</a>
+            <a onclick="switchPortal('user'); navigateUser('listings')">Preview resident listings</a>
+          </div>
+        </div>
+        <div class="footer-col">
+          <h4>Before you book</h4>
+          <p>Check the monthly rent, included facilities, house rules, and location details.</p>
+          <p style="margin-top: 8px;">Confirm room availability and payment terms with the property before you pay.</p>
+          <div class="footer-links" style="margin-top: 10px;">
+            <a onclick="navigateUser('listings')">Compare available stays</a>
+            <a href="mailto:DarkGenisisApex@gmail.com?subject=PgHub%20booking%20question">Ask a booking question</a>
+          </div>
+        </div>
+        <div class="footer-col">
+          <h4>Legal</h4>
+          <div class="footer-links">
+            <a href="/privacy">Privacy Policy</a>
+            <a href="/terms">Terms of Service</a>
+          </div>
+        </div>
+        <div class="footer-col">
+          <h4>Support</h4>
+          <p>Questions about a listing or your account?</p>
+          <p style="margin-top: 5px;"><a href="mailto:DarkGenisisApex@gmail.com">DarkGenisisApex@gmail.com</a></p>
+          <p style="margin-top: 3px; font-size: 0.82rem; color: #cbd5e1;"><i data-lucide="phone" style="width:12px; height:12px; display:inline-block; vertical-align:middle;"></i> +91 9176287736</p>
+          <p style="margin-top: 5px;">Advertising: <a href="mailto:DarkGenisisApex@gmail.com">DarkGenisisApex@gmail.com</a></p>
+          <p style="margin-top: 5px;">Tamil Nadu, India</p>
+          <button class="btn btn-outline btn-sm footer-action" onclick="window.scrollTo({ top: 0, behavior: 'smooth' })">Back to top</button>
+        </div>
+      </div>
+
+      <!-- DGA TECH OFFICIAL PRODUCT BRANDING (Invisible "DGA Tech" Secret Admin Trigger) -->
+      <div class="dga-tech-brand-banner" style="cursor: default; user-select: none; margin-top: 28px; padding: 18px 24px; background: linear-gradient(135deg, rgba(24, 24, 27, 0.95), rgba(15, 23, 42, 0.98)); border: 1.5px solid rgba(217, 119, 6, 0.45); border-radius: 14px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.3);" title="Dark Genesis Apex">
+        <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
+          <img src="dga-logo.jpg" alt="Dark Genesis Apex Official Logo" style="width: 52px; height: 52px; border-radius: 12px; object-fit: cover; background: #ffffff; padding: 2px; border: 2px solid #d97706; box-shadow: 0 4px 12px rgba(217, 119, 6, 0.25);">
+          <div style="text-align: left;">
+            <div style="font-size: 1.05rem; font-weight: 800; color: #ffffff; letter-spacing: 0.5px; display: flex; align-items: center; gap: 8px;">
+              <span>Product of Dark Genesis Apex (<button type="button" id="secret-dga-admin-btn" onclick="openSecretAdminModal()" aria-label="DGA Tech" style="background: transparent; border: none; padding: 0; margin: 0; color: inherit; font: inherit; letter-spacing: inherit; cursor: default; outline: none; box-shadow: none;">DGA Tech</button>)</span>
+            </div>
+            <div style="font-size: 0.85rem; color: #fef3c7; margin-top: 3px; font-style: italic; font-family: Georgia, serif; letter-spacing: 0.3px;">
+              &ldquo;A powerful new beginning that rises to the highest level.&rdquo;
+            </div>
+          </div>
+        </div>
+        <div class="dga-banner-right" style="text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 4px;">
+          <div style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(217, 119, 6, 0.25); border-radius: 8px; padding: 4px 12px; font-size: 0.74rem; color: #cbd5e1;">
+            Enterprise Quality &bull; Verified Digital Platform
+          </div>
+          <small style="color: #94a3b8; font-size: 0.70rem;">DarkGenisisApex@gmail.com &bull; +91 9176287736</small>
+        </div>
+      </div>
+
+      <div style="text-align: center; color: #64748b; font-size: 0.8rem; padding-top: 16px; border-top: 1px solid #1e293b;"><p>&copy; 2026 PgHub. Accommodation listings across Tamil Nadu. </p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- NOTIFICATION CENTER MODAL -->
+  <div id="modal-notifications" class="modal-backdrop hidden" style="z-index: 9500;">
+    <div class="modal" style="max-width: 560px;" role="dialog" aria-modal="true" aria-labelledby="notif-modal-title">
+      <div class="modal-header">
+        <div>
+          <h3 id="notif-modal-title" style="display:flex; align-items:center; gap:8px; margin:0;">
+            <i data-lucide="bell" style="width:18px; height:18px; color:var(--primary);"></i> Notification Center
+          </h3>
+          <p id="notif-modal-email" style="font-size:0.78rem; color:var(--muted); margin:2px 0 0;"></p>
+        </div>
+        <button class="btn btn-outline btn-sm" type="button" onclick="closeModal('modal-notifications')" aria-label="Close notifications">Close</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+          <span id="notif-modal-summary" style="font-size:0.8rem; color:var(--muted);">Updates for your signed-in account</span>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="markAllNotificationsRead()">Mark all read</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="clearUserNotifications()">Clear all</button>
+          </div>
+        </div>
+        <div id="notifications-modal-list" style="display:grid; gap:10px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECRET ADMIN AUTH MODAL -->
+  <div id="modal-secret-admin" class="modal-backdrop hidden" style="z-index: 10500;">
+    <div class="modal" style="max-width: 400px; border: 1.5px solid #d97706; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.4);">
+      <div class="modal-header" style="background: linear-gradient(135deg, #18181b, #0f172a); color: white; padding: 14px 18px;">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <img src="dga-logo.jpg" alt="DGA Logo" style="width:28px; height:28px; border-radius:6px; object-fit:cover; border:1px solid #d97706;">
+          <h3 style="color:white; font-size:1rem; margin:0; font-weight:700;">Master Admin Console</h3>
+        </div>
+        <button type="button" aria-label="Close Master Admin Console" onclick="closeModal('modal-secret-admin')" style="background:none; border:none; color:white; cursor:pointer; padding:4px; display:flex; align-items:center;"><i data-lucide="x"></i></button>
+      </div>
+      <div class="modal-body" style="padding: 20px;">
+        <p style="font-size:0.82rem; color:var(--muted); margin-bottom:14px;">Authorized administrative access only. Verify your administrator credentials to proceed.</p>
+        <form id="secret-admin-login-form" onsubmit="handleSecretAdminLogin(event)">
+          <div class="form-group">
+            <label for="secret-admin-email" style="font-size:0.85rem; font-weight:600;">Admin Email</label>
+            <input type="email" id="secret-admin-email" class="form-control" placeholder="DarkGenisisApex@gmail.com" required value="DarkGenisisApex@gmail.com">
+          </div>
+          <div class="form-group" style="margin-top:12px;">
+            <label for="secret-admin-password" style="font-size:0.85rem; font-weight:600;">Password</label>
+            <div class="password-field">
+              <input type="password" id="secret-admin-password" class="form-control" placeholder="Enter admin password" autocomplete="current-password" required>
+            </div>
+          </div>
+          <p id="secret-admin-status" class="hidden auth-error" style="margin-top: 10px; font-size: 0.82rem; color: var(--danger);"></p>
+          <button type="submit" class="btn btn-primary" style="width:100%; margin-top:16px; background:#d97706; border-color:#d97706; font-weight:700;">Authenticate &amp; Enter Console</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCRIPT ENGINE -->
+  <script type="module" src="/src/main.js"></script>
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6402233670583296"
+     crossorigin="anonymous"></script>
+  
+</body>
+</html>
