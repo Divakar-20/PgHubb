@@ -1,0 +1,149 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model DemoAccount {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  role         String
+  passwordHash String
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  @@index([role])
+}
+
+model Profile {
+  id              String         @id @db.Uuid
+  email           String?        @unique @db.VarChar(320)
+  phone           String?        @unique @db.VarChar(32)
+  role            String         @default("resident") @db.VarChar(24)
+  ownerAppliedAt  DateTime?
+  ownerApprovedAt DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  listings        Listing[]      @relation("ListingOwner")
+  bookings        Booking[]      @relation("BookingResident")
+  reviews         Review[]       @relation("ReviewAuthor")
+  notifications   Notification[]
+  auditEvents     AuditLog[]
+}
+
+model Listing {
+  id          String         @id @default(uuid()) @db.Uuid
+  ownerId     String         @db.Uuid
+  title       String         @db.VarChar(160)
+  location    String         @db.VarChar(240)
+  roomType    String         @db.VarChar(80)
+  price       Decimal        @db.Decimal(10, 2)
+  rules       String         @default("") @db.VarChar(4000)
+  attributes  Json           @default("{}")
+  status      String         @default("draft") @db.VarChar(24)
+  publishedAt DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  owner       Profile        @relation("ListingOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  images      ListingImage[]
+  bookings    Booking[]
+  reviews     Review[]
+
+  @@index([status, publishedAt])
+  @@index([ownerId, status])
+}
+
+model ListingImage {
+  id        String   @id @default(uuid()) @db.Uuid
+  listingId String   @db.Uuid
+  url       String   @db.VarChar(2048)
+  altText   String?  @db.VarChar(255)
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  listing   Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, position])
+}
+
+model Booking {
+  id            String   @id @default(uuid()) @db.Uuid
+  residentId    String   @db.Uuid
+  listingId     String   @db.Uuid
+  months        Int      @default(1)
+  rentAmount    Decimal  @db.Decimal(10, 2)
+  platformFee   Decimal  @db.Decimal(10, 2)
+  totalAmount   Decimal  @db.Decimal(10, 2)
+  status        String   @default("pending_payment") @db.VarChar(24)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  resident      Profile  @relation("BookingResident", fields: [residentId], references: [id], onDelete: Cascade)
+  listing       Listing  @relation(fields: [listingId], references: [id], onDelete: Restrict)
+  payments      Payment[]
+  review        Review?
+
+  @@index([residentId, createdAt])
+  @@index([listingId, status])
+}
+
+model Payment {
+  id                String   @id @default(uuid()) @db.Uuid
+  bookingId         String   @db.Uuid
+  provider          String   @default("razorpay") @db.VarChar(24)
+  providerOrderId   String?  @unique @db.VarChar(128)
+  providerPaymentId String?  @unique @db.VarChar(128)
+  webhookEventId    String?  @unique @db.VarChar(128)
+  amount            Decimal  @db.Decimal(10, 2)
+  currency          String   @default("INR") @db.VarChar(3)
+  status            String   @default("created") @db.VarChar(24)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  booking           Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId, status])
+}
+
+model Review {
+  id         String   @id @default(uuid()) @db.Uuid
+  bookingId  String   @unique @db.Uuid
+  listingId  String   @db.Uuid
+  authorId   String   @db.Uuid
+  rating     Int
+  body       String   @db.VarChar(2000)
+  status     String   @default("pending") @db.VarChar(24)
+  createdAt  DateTime @default(now())
+  listing    Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  author     Profile  @relation("ReviewAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  booking    Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, status, createdAt])
+}
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  profileId String    @db.Uuid
+  title     String    @db.VarChar(160)
+  body      String    @db.VarChar(2000)
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  profile   Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, readAt, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String   @db.Uuid
+  action     String   @db.VarChar(80)
+  targetType String   @db.VarChar(40)
+  targetId   String   @db.VarChar(128)
+  metadata   Json     @default("{}")
+  createdAt  DateTime @default(now())
+  actor      Profile  @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId, createdAt])
+}

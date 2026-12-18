@@ -3,22 +3,30 @@
  * Supports SMTPS (port 465) and STARTTLS (port 587) with AUTH LOGIN.
  */
 
+import dns from "node:dns";
 import net from "node:net";
 import tls from "node:tls";
+import dotenv from "dotenv";
+
+dns.setDefaultResultOrder("ipv4first");
+dotenv.config();
 
 function isConfigured(value) {
   return Boolean(value && !value.startsWith("your_") && !value.startsWith("replace_"));
 }
 
 export function isSmtpConfigured() {
-  return isConfigured(process.env.SMTP_USER) && isConfigured(process.env.SMTP_PASS);
+  const user = String(process.env.SMTP_USER || "").trim();
+  const pass = String(process.env.SMTP_PASS || "").replace(/\s+/g, "");
+  return isConfigured(user) && isConfigured(pass);
 }
 
-function readSmtpResponse(socket, timeoutMs = 5000) {
+function readSmtpResponse(socket, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
     let buffer = "";
     const timer = setTimeout(() => {
       cleanup();
+      try { socket.destroy(); } catch (_) {}
       reject(new Error("SMTP response timed out"));
     }, timeoutMs);
 
@@ -74,28 +82,53 @@ async function sendCommand(socket, cmd, expectedCodes) {
   return resp;
 }
 
-function connectSocket({ host, port, useDirectTls, rejectUnauthorized }) {
+async function resolveIpv4Host(host) {
+  if (net.isIP(host)) return host;
+  try {
+    const ips = await dns.promises.resolve4(host);
+    if (Array.isArray(ips) && ips.length > 0) return ips[0];
+  } catch (_) {}
+  try {
+    const looked = await dns.promises.lookup(host, { family: 4 });
+    if (looked?.address) return looked.address;
+  } catch (_) {}
+  return host;
+}
+
+async function connectSocket({ host, port, useDirectTls, rejectUnauthorized }) {
+  const targetHost = await resolveIpv4Host(host);
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("SMTP connect timed out")), 5000);
+    let settled = false;
     const onConnect = () => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       socket.off("error", onErr);
       resolve(socket);
     };
     const onErr = (err) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      try { socket.destroy(); } catch (_) {}
       reject(err);
     };
     const socket = useDirectTls
-      ? tls.connect({ host, port, servername: host, rejectUnauthorized }, onConnect)
-      : net.connect({ host, port }, onConnect);
+      ? tls.connect({ host: targetHost, port, servername: host, rejectUnauthorized, family: 4 }, onConnect)
+      : net.connect({ host: targetHost, port, family: 4 }, onConnect);
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      socket.off("error", onErr);
+      try { socket.destroy(); } catch (_) {}
+      reject(new Error(`SMTP connect timed out (${targetHost}:${port})`));
+    }, 8000);
     socket.once("error", onErr);
   });
 }
 
 function upgradeStartTls(plainSocket, host, rejectUnauthorized) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("SMTP STARTTLS timed out")), 5000);
     const tlsSocket = tls.connect(
       { socket: plainSocket, servername: host, rejectUnauthorized },
       () => {
@@ -103,8 +136,14 @@ function upgradeStartTls(plainSocket, host, rejectUnauthorized) {
         resolve(tlsSocket);
       }
     );
+    const timer = setTimeout(() => {
+      try { tlsSocket.destroy(); } catch (_) {}
+      try { plainSocket.destroy(); } catch (_) {}
+      reject(new Error("SMTP STARTTLS timed out"));
+    }, 2000);
     tlsSocket.once("error", (err) => {
       clearTimeout(timer);
+      try { tlsSocket.destroy(); } catch (_) {}
       reject(err);
     });
   });
@@ -122,9 +161,11 @@ export async function sendSmtpEmail({ to, subject, text, from }) {
   const host = (process.env.SMTP_HOST || "smtp.gmail.com").trim();
   const port = Number(process.env.SMTP_PORT || 465);
   const useDirectTls = process.env.SMTP_SECURE !== "false" && port !== 587;
-  const user = process.env.SMTP_USER.trim();
-  const pass = process.env.SMTP_PASS;
-  const fromAddr = sanitizeHeader(from || process.env.SMTP_FROM || user);
+  const user = String(process.env.SMTP_USER || "tnpghub@gmail.com").trim();
+  const pass = String(process.env.SMTP_PASS || "").replace(/\s+/g, "");
+  const defaultSender = String(process.env.SMTP_FROM || user || "tnpghub@gmail.com").trim();
+  const fromAddr = sanitizeHeader(from || defaultSender);
+  const replyTo = sanitizeHeader(process.env.SMTP_REPLY_TO || defaultSender);
   const toList = (Array.isArray(to) ? to : [to]).map(sanitizeHeader).filter(Boolean);
   if (toList.length === 0) return { sent: false, skipped: true, reason: "No recipients" };
 
@@ -138,17 +179,29 @@ export async function sendSmtpEmail({ to, subject, text, from }) {
       throw new Error(`Unexpected SMTP greeting: ${greeting.code}`);
     }
 
-    await sendCommand(socket, "EHLO pghub.dgatech.website", 250);
+    let ehloResp = await sendCommand(socket, "EHLO pghub.dgatech.website", 250);
 
     if (!useDirectTls && process.env.SMTP_SECURE !== "false") {
       await sendCommand(socket, "STARTTLS", 220);
       socket = await upgradeStartTls(socket, host, rejectUnauthorized);
-      await sendCommand(socket, "EHLO pghub.dgatech.website", 250);
+      ehloResp = await sendCommand(socket, "EHLO pghub.dgatech.website", 250);
     }
 
-    await sendCommand(socket, "AUTH LOGIN", 334);
-    await sendCommand(socket, Buffer.from(user, "utf8").toString("base64"), 334);
-    await sendCommand(socket, Buffer.from(pass, "utf8").toString("base64"), 235);
+    const supportsPlain = /\bAUTH[^\r\n]*\bPLAIN\b/i.test(ehloResp.message || "");
+    if (supportsPlain) {
+      const plainToken = Buffer.from(`\0${user}\0${pass}`, "utf8").toString("base64");
+      try {
+        await sendCommand(socket, `AUTH PLAIN ${plainToken}`, 235);
+      } catch (_) {
+        await sendCommand(socket, "AUTH LOGIN", 334);
+        await sendCommand(socket, Buffer.from(user, "utf8").toString("base64"), 334);
+        await sendCommand(socket, Buffer.from(pass, "utf8").toString("base64"), 235);
+      }
+    } else {
+      await sendCommand(socket, "AUTH LOGIN", 334);
+      await sendCommand(socket, Buffer.from(user, "utf8").toString("base64"), 334);
+      await sendCommand(socket, Buffer.from(pass, "utf8").toString("base64"), 235);
+    }
 
     const envelopeFrom = (fromAddr.match(/<([^>]+)>/)?.[1] || user).trim();
     await sendCommand(socket, `MAIL FROM:<${envelopeFrom}>`, 250);
@@ -167,7 +220,8 @@ export async function sendSmtpEmail({ to, subject, text, from }) {
       .join("\r\n");
 
     const message = [
-      `From: PgHub Alerts <${envelopeFrom}>`,
+      `From: PgHub Tamilnadu <${envelopeFrom}>`,
+      `Reply-To: ${replyTo}`,
       `To: ${toList.join(", ")}`,
       `Subject: ${encodedSubject}`,
       `Date: ${new Date().toUTCString()}`,
@@ -191,6 +245,8 @@ export async function sendSmtpEmail({ to, subject, text, from }) {
     } catch (_) {}
 
     return { sent: true };
+  } catch (err) {
+    return { sent: false, error: err?.message || String(err) };
   } finally {
     try {
       socket?.destroy();

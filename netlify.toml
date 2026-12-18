@@ -11,14 +11,6 @@
   NETLIFY_DRAWER_ENABLED = "false"
   NETLIFY_USE_DRAWER = "false"
 
-# Canonical redirect disabled until pghub.dgatech.website DNS & HTTPS resolve cleanly.
-# Re-enable after https://pghub.dgatech.website opens without DNS errors:
-# [[redirects]]
-#   from = "https://pghubb.netlify.app/*"
-#   to = "https://pghub.dgatech.website/:splat"
-#   status = 301
-#   force = true
-
 # Razorpay & PgHub API routes → Netlify Functions
 [[redirects]]
   from = "/api/create-order"
@@ -61,6 +53,16 @@
   to = "/terms.html"
   status = 200
 
+[[redirects]]
+  from = "/demo-pdf"
+  to = "/sample_invoice_preview.html"
+  status = 200
+
+[[redirects]]
+  from = "/demo-receipt"
+  to = "/sample_invoice_preview.html"
+  status = 200
+
 # SPA fallback — must be last
 [[redirects]]
   from = "/*"
@@ -68,6 +70,18 @@
   status = 200
 
 # Security and HTTPS headers
+[[headers]]
+  for = "/sitemap.xml"
+  [headers.values]
+    Content-Type = "application/xml; charset=utf-8"
+    Cache-Control = "public, max-age=300"
+
+[[headers]]
+  for = "/robots.txt"
+  [headers.values]
+    Content-Type = "text/plain; charset=utf-8"
+    Cache-Control = "public, max-age=300"
+
 [[headers]]
   for = "/*"
   [headers.values]

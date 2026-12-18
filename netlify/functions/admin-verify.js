@@ -25,7 +25,7 @@ function safeEqualText(a, b) {
 function createAdminToken(email) {
   const secret = getTokenSecret();
   if (!secret) return null;
-  const payload = Buffer.from(JSON.stringify({ email, exp: Date.now() + 12 * 60 * 60 * 1000 })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ email, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 })).toString("base64url");
   const sig = createHmac("sha256", secret).update(payload).digest("hex");
   return `${payload}.${sig}`;
 }

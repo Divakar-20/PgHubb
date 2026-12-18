@@ -52,19 +52,26 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         if (notifications.length > 0 && currentIdentity) {
           const existing = Array.isArray(state.notifications) ? state.notifications : [];
           const existingIds = new Set(existing.map(item => String(item.id)));
+          const isModalOpen = !document.getElementById('modal-notifications')?.classList.contains('hidden');
+          const role = normalizePortalRole(state.activePortal || state.currentUser?.role);
           const mapped = notifications.map(notification => ({
             id: notification.id,
+            notifKey: `notif_${notification.id}`,
             recipient: currentIdentity,
+            targetRole: inferNotificationRole(`notif_${notification.id}`, notification.title),
             title: notification.title,
             msg: notification.body,
             date: new Date(notification.createdAt).toLocaleString(),
-            readAt: notification.readAt,
-            read: Boolean(notification.readAt),
+            readAt: notification.readAt || (isModalOpen ? new Date().toISOString() : null),
+            read: Boolean(notification.readAt) || isModalOpen,
             isWarning: (notification.title || '').toLowerCase().includes('listing hidden')
           })).filter(item => !existingIds.has(String(item.id)));
           if (mapped.length > 0) {
             state.notifications = [...mapped, ...existing];
             saveState();
+            if (isModalOpen) {
+              void syncDb('mark_notifications_read', { email: currentIdentity, portalRole: role });
+            }
           }
           updateNotificationsUI();
         }
@@ -105,13 +112,46 @@ import { supabase, supabaseConfigured } from "./supabase.js";
           if (!enrichedPayload.adminEmail) enrichedPayload.adminEmail = getAccountIdentity(state.currentUser);
         }
 
-        const resp = await fetch(url, {
+        const isLongSyncAction = action === 'save_listing' || action === 'admin_moderate_listing' || action === 'renew_listing' || action === 'feature_listing';
+        const isRetryableRead = action === 'bootstrap' || action === 'account_state' || action === 'admin_state';
+        const timeoutMs = isLongSyncAction ? 25000 : 22000;
+        const sendSyncFetch = () => fetch(url, {
           method,
           headers: Object.keys(headers).length > 0 ? headers : undefined,
           body: method === 'POST' ? JSON.stringify({ action, ...enrichedPayload }) : undefined,
-          signal: AbortSignal.timeout(8000)
+          signal: AbortSignal.timeout(timeoutMs)
         });
-        if (!resp.ok) return null;
+
+        let resp = null;
+        try {
+          resp = await sendSyncFetch();
+        } catch (firstErr) {
+          if (!isRetryableRead) throw firstErr;
+          await new Promise(r => setTimeout(r, 500));
+          resp = await sendSyncFetch();
+        }
+        if (isRetryableRead && resp && resp.status >= 500) {
+          await new Promise(r => setTimeout(r, 500));
+          resp = await sendSyncFetch();
+        }
+        if (resp.status === 401 && isSupabaseConfigured() && typeof supabaseClient?.auth?.refreshSession === 'function') {
+          try {
+            const { data: refreshed } = await supabaseClient.auth.refreshSession();
+            if (refreshed?.session?.access_token) {
+              state.supabaseSession = refreshed.session;
+              headers['Authorization'] = `Bearer ${refreshed.session.access_token}`;
+              resp = await sendSyncFetch();
+            }
+          } catch (_) {}
+        }
+        if (!resp.ok) {
+          const errBody = await resp.text().catch(() => '');
+          console.warn(`PgHub DB sync HTTP ${resp.status} for ${action}:`, errBody.slice(0, 240));
+          if (action === 'admin_state' && (resp.status === 401 || resp.status === 403)) {
+            return { ok: false, authExpired: true, status: resp.status };
+          }
+          return null;
+        }
         return await resp.json().catch(() => null);
       } catch (err) {
         console.info('PgHub Supabase sync fallback:', err?.message || action);
@@ -127,7 +167,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       const rentAmt = Number(dbB.rent_amount ?? matchedPg?.price ?? 8000);
       const platformFee = Number(dbB.platform_fee ?? 0);
       const totalPaid = Number(dbB.total_amount ?? (rentAmt + platformFee));
-      const ownerEmail = String(dbB.owner_email || matchedPg?.ownerId || 'DarkGenisisApex@gmail.com').toLowerCase().trim();
+      const ownerEmail = String(dbB.owner_email || matchedPg?.ownerId || 'tnpghub@gmail.com').toLowerCase().trim();
       const residentEmail = String(dbB.resident_email || '').toLowerCase().trim();
       return {
         pg: matchedPg || {
@@ -193,12 +233,13 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     }
 
     function mapDbFeedbackToUi(dbF) {
+      const isOwner = dbF.feedback_type === 'owner';
       return {
         id: dbF.feedback_key || String(dbF.id),
         name: dbF.author_name || 'Member',
         owner: dbF.author_email || dbF.author_name || '',
         email: dbF.author_email || '',
-        stay: dbF.stay_label || 'Verified Resident Stay',
+        stay: dbF.stay_label || (isOwner ? 'Verified PG Property' : 'Verified Resident Stay'),
         rating: Number(dbF.rating || 5),
         msg: dbF.message || '',
         date: dbF.review_date || String(dbF.created_at || new Date().toISOString()).split('T')[0],
@@ -206,12 +247,42 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       };
     }
 
+    function mergeFeedbackLists(dbList, initialList, currentLocalList = []) {
+      const byId = new Map();
+      const addItem = (item) => {
+        if (!item) return;
+        const k = String(item.id || '').trim();
+        if (!k || byId.has(k)) return;
+        byId.set(k, item);
+      };
+      (Array.isArray(dbList) ? dbList : []).forEach(addItem);
+      (Array.isArray(currentLocalList) ? currentLocalList : []).forEach(item => {
+        if (item && !String(item.id || '').startsWith('featured-fb-') && !String(item.id || '').startsWith('owner-fb-')) {
+          addItem(item);
+        }
+      });
+      (Array.isArray(initialList) ? initialList : []).forEach(addItem);
+      return Array.from(byId.values());
+    }
+
+    function inferNotificationRole(nKey, title) {
+      const k = String(nKey || '');
+      const t = String(title || '');
+      if (k.startsWith('notif_adm_') || /^\[PgHub Alert\]/i.test(t)) return 'admin';
+      if (/Online Room Booking|Listing Approved|Listing Hidden|Listing Plan Renewed|Featured Boost|Owner Account/i.test(t)) return 'owner';
+      if (/Room Booking Confirmed/i.test(t)) return 'user';
+      return null;
+    }
+
     function mapDbNotificationToUi(dbN) {
+      const notifKey = dbN.notif_key || String(dbN.id);
+      const title = dbN.title || 'Notification';
       return {
         id: dbN.notif_key ? dbN.notif_key.replace(/^notif_/, '') : String(dbN.id),
-        notifKey: dbN.notif_key || String(dbN.id),
+        notifKey,
         recipient: String(dbN.recipient_email || dbN.profile_id || '').toLowerCase().trim(),
-        title: dbN.title || 'Notification',
+        targetRole: inferNotificationRole(notifKey, title),
+        title,
         msg: dbN.body || '',
         isWarning: Boolean(dbN.is_warning),
         read: Boolean(dbN.is_read),
@@ -220,38 +291,65 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       };
     }
 
+    let listingMutationEpoch = 0;
     let accountSyncInFlight = false;
+    let accountSyncPromise = null;
+    let accountSyncEmail = '';
     async function syncAccountStateFromDb(targetUser) {
       const user = targetUser || state.currentUser;
       const identity = getAccountIdentity(user);
-      if (!identity || isDefaultGuestIdentity(identity) || user?.role === 'admin' || accountSyncInFlight) return;
+      if (!identity || isDefaultGuestIdentity(identity) || user?.role === 'admin') return;
+      if (accountSyncInFlight && accountSyncPromise && accountSyncEmail === identity) {
+        return accountSyncPromise;
+      }
       accountSyncInFlight = true;
+      accountSyncEmail = identity;
+      const startEpoch = listingMutationEpoch;
+      accountSyncPromise = (async () => {
       try {
         const res = await syncDb('account_state', { email: identity });
-        if (!res || !res.ok) return;
+        if (!res || !res.ok || listingMutationEpoch !== startEpoch) return;
 
-        if (Array.isArray(res.favorites) && res.favorites.length > 0) {
-          const mergedFavs = new Set([...(state.favs || []).map(String), ...res.favorites.map(String)]);
-          state.favs = Array.from(mergedFavs);
+        if (Array.isArray(res.favorites)) {
+          state.favs = res.favorites.map(String);
         }
 
-        if (Array.isArray(res.bookings) && res.bookings.length > 0) {
+        if (Array.isArray(res.bookings)) {
           const mappedBookings = res.bookings.map(mapDbBookingToUi);
-          const existing = Array.isArray(state.allBookings) ? state.allBookings : [];
-          const seen = new Set(mappedBookings.map(b => String(b.bookingId)));
-          state.allBookings = [...mappedBookings, ...existing.filter(b => !seen.has(String(b.bookingId)))];
-          const confirmedMine = mappedBookings.find(b => b.status === 'confirmed' || !b.status) || mappedBookings[0];
-          if (confirmedMine && user?.role !== 'owner') {
-            state.activeBooking = confirmedMine;
-          }
+          state.allBookings = mappedBookings;
+          const confirmedMine = mappedBookings.find(b => b.status === 'confirmed' || !b.status) || mappedBookings[0] || null;
+          state.activeBooking = user?.role !== 'owner' ? confirmedMine : null;
         }
 
-        if (Array.isArray(res.ownerListings) && res.ownerListings.length > 0) {
+        if (Array.isArray(res.payments)) {
+          state.payments = res.payments.map(mapDbPaymentToUi);
+        }
+
+        if (Array.isArray(res.ownerListings)) {
           const mappedOwnerPgs = res.ownerListings.filter(item => !isRetiredListing(item)).map(mapSupabaseListing);
-          const localOwnerPgs = (state.ownerListings || []).filter(l => !mappedOwnerPgs.some(m => String(m.id) === String(l.id)));
-          state.ownerListings = [...mappedOwnerPgs, ...localOwnerPgs];
-          const globalSeen = new Set(mappedOwnerPgs.map(m => String(m.id)));
-          state.pgs = [...mappedOwnerPgs, ...(state.pgs || []).filter(p => !globalSeen.has(String(p.id)))];
+          const localPendingDrafts = (state.ownerListings || []).filter(l =>
+            l && l.pendingLocalSync === true &&
+            String(l.ownerId || l.owner_email || '').toLowerCase().trim() === identity &&
+            !mappedOwnerPgs.some(m =>
+              String(m.id) === String(l.id) ||
+              (m.attributes?.clientTempId && String(m.attributes.clientTempId) === String(l.attributes?.clientTempId || l.id)) ||
+              (m.attributes?.originalListingId && String(m.attributes.originalListingId) === String(l.id))
+            )
+          );
+          const syncedOwnerList = mergeListingsWithPendingEdits([...mappedOwnerPgs, ...localPendingDrafts]);
+          state.ownerListings = syncedOwnerList;
+          const deletedIds = getDeletedListingIdsSet();
+          const syncedIds = new Set(syncedOwnerList.map(m => String(m.id)));
+          const othersPgs = (state.pgs || []).filter(p => {
+            if (!p) return false;
+            if (syncedIds.has(String(p.id))) return false;
+            if (STARTER_LISTING_IDS.has(String(p.id))) return true;
+            const pEmail = String(p.ownerId || p.owner_email || '').toLowerCase().trim();
+            return pEmail !== identity;
+          });
+          const combined = [...syncedOwnerList, ...othersPgs];
+          const fallbackToAdd = getFallbackStarterListings(combined, deletedIds);
+          state.pgs = mergeListingsWithPendingEdits([...combined, ...fallbackToAdd]);
         }
 
         if (Array.isArray(res.ownerBookings)) {
@@ -265,19 +363,30 @@ import { supabase, supabaseConfigured } from "./supabase.js";
           state.allBookings = existingAll;
         }
 
-        if (Array.isArray(res.notifications) && res.notifications.length > 0) {
-          const mappedNotifs = res.notifications.map(mapDbNotificationToUi);
-          const existingNotifs = Array.isArray(state.notifications) ? state.notifications : [];
-          const seenNotifs = new Set(mappedNotifs.map(n => String(n.notifKey || `notif_${n.id}`)));
-          state.notifications = [
-            ...mappedNotifs,
-            ...existingNotifs.filter(n => !seenNotifs.has(String(n.notifKey || `notif_${n.id}`)))
-          ];
+        if (Array.isArray(res.notifications)) {
+          const existingByKey = new Map(
+            (Array.isArray(state.notifications) ? state.notifications : []).map(n => [String(n.notifKey || `notif_${n.id}`), n])
+          );
+          const mappedNotifs = res.notifications.map(mapDbNotificationToUi).map(mn => {
+            const prev = existingByKey.get(String(mn.notifKey || `notif_${mn.id}`));
+            if (prev && (prev.read || prev.readAt) && !mn.read) {
+              return { ...mn, read: true, readAt: prev.readAt || mn.readAt || new Date().toISOString() };
+            }
+            return mn;
+          });
+          state.notifications = mappedNotifs;
         }
 
         saveState();
         renderBookingBillBanner();
         updateNotificationsUI();
+        const welcomeNotif = (state.notifications || []).find(n => String(n.notifKey || '') === `notif_welcome_${identity}` && !n.read);
+        const welcomedKey = `pghub_welcomed_${identity}`;
+        const modalAlertOpen = !document.getElementById('modal-custom-alert')?.classList.contains('hidden');
+        if (welcomeNotif && !localStorage.getItem(welcomedKey) && !modalAlertOpen) {
+          try { localStorage.setItem(welcomedKey, '1'); } catch (_) {}
+          showAlert(welcomeNotif.title || 'Welcome to PgHub Tamilnadu!', welcomeNotif.msg);
+        }
         if (state.currentUser?.role === 'owner') renderOwnerDashboard();
         else if (state.currentUser?.role === 'user') {
           renderUserPortal();
@@ -285,61 +394,113 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         }
       } finally {
         accountSyncInFlight = false;
+        accountSyncPromise = null;
       }
+      })();
+      return accountSyncPromise;
     }
 
     let adminSyncInFlight = false;
+    let adminSyncPromise = null;
     async function loadAdminStateFromDb() {
-      if (!isAuthenticated('admin') || adminSyncInFlight) return false;
+      if (!isAuthenticated('admin')) return false;
+      if (adminSyncInFlight && adminSyncPromise) return adminSyncPromise;
       adminSyncInFlight = true;
+      const startEpoch = listingMutationEpoch;
+      adminSyncPromise = (async () => {
       try {
         const res = await syncDb('admin_state', { adminEmail: getAccountIdentity(state.currentUser) });
-        if (!res || !res.ok) return false;
+        if (res?.authExpired) {
+          localStorage.removeItem('pghub_session_v1');
+          state.currentUser = { email: 'resident@pghub.com', role: 'user' };
+          updateAuthUI();
+          switchPortal('user');
+          openAdminAccessModal();
+          const admStatus = document.getElementById('secret-admin-status');
+          if (admStatus) {
+            admStatus.innerText = 'Admin session expired. Please sign in again to load live Supabase records.';
+            admStatus.classList.remove('hidden');
+          }
+          return false;
+        }
+        if (!res || !res.ok || listingMutationEpoch !== startEpoch) return false;
 
         if (Array.isArray(res.listings)) {
-          const dbListings = res.listings.filter(item => !isRetiredListing(item)).map(mapSupabaseListing);
+          const deletedIds = getDeletedListingIdsSet();
+          const dbListings = res.listings.filter(item => !isRetiredListing(item) && !deletedIds.has(String(item.id))).map(mapSupabaseListing);
           const existingIds = new Set(dbListings.map(l => String(l.id)));
-          const existingTitles = new Set(dbListings.map(l => String(l.title || '').toLowerCase().trim()));
-          const fallbackToAdd = INITIAL_LISTINGS.filter(d =>
-            !existingIds.has(String(d.id)) && !existingTitles.has(String(d.title || '').toLowerCase().trim())
-          );
-          state.pgs = dedupeListings([...dbListings, ...fallbackToAdd]);
+          const replacedOrigIds = new Set(dbListings.map(l => String(l.attributes?.originalListingId || '')).filter(Boolean));
+          const existingTitleOwners = new Set(dbListings.map(getListingIdentityKey).filter(Boolean));
+          const localCachedList = Array.isArray(state.pgs) && state.pgs.length > 0 ? state.pgs : [];
+          const localPublishedExtras = localCachedList.filter(localItem => {
+            if (!localItem || isRetiredListing(localItem) || localItem.pendingLocalSync !== true) return false;
+            const lid = String(localItem.id || '');
+            const orig = String(localItem.attributes?.originalListingId || '');
+            const tok = getListingIdentityKey(localItem);
+            if (deletedIds.has(lid) || (orig && deletedIds.has(orig))) return false;
+            if (existingIds.has(lid) || replacedOrigIds.has(lid) || (orig && replacedOrigIds.has(orig)) || (tok && existingTitleOwners.has(tok))) return false;
+            return true;
+          });
+          const fallbackToAdd = getFallbackStarterListings(dbListings, deletedIds);
+          state.pgs = mergeListingsWithPendingEdits([...dbListings, ...localPublishedExtras, ...fallbackToAdd]);
+
+          const pendingMap = getPendingEditsMap();
+          const localUnsynced = Object.values(pendingMap).filter(pe => pe && pe.pendingLocalSync && !deletedIds.has(String(pe.id)));
+          if (localUnsynced.length > 0 && state.currentUser?.adminToken) {
+            const seenPush = new Set();
+            for (const pe of localUnsynced) {
+              if (seenPush.has(String(pe.id))) continue;
+              seenPush.add(String(pe.id));
+              const oldLocalId = String(pe.id);
+              const isEditFlag = Boolean(pe.isEditedListing);
+              const pushRes = await syncDb('save_listing', {
+                listing: { ...pe, isEdit: isEditFlag },
+                ownerEmail: pe.ownerId || getAccountIdentity(state.currentUser)
+              });
+              if (pushRes?.ok && pushRes.listing) {
+                const syncedPe = mapSupabaseListing(pushRes.listing);
+                const wasAlreadyPublished = pe.status === 'published' && pe.visibleOnPortal === true;
+                if (wasAlreadyPublished) {
+                  await syncDb('admin_moderate_listing', {
+                    adminEmail: getAccountIdentity(state.currentUser),
+                    listingId: syncedPe.id,
+                    status: 'published',
+                    visibleOnPortal: true,
+                    reason: null
+                  });
+                }
+                syncedPe.status = wasAlreadyPublished ? 'published' : 'pending_review';
+                syncedPe.visibleOnPortal = wasAlreadyPublished;
+                syncedPe.isEditedListing = wasAlreadyPublished ? false : isEditFlag;
+                syncedPe.pendingLocalSync = false;
+                syncedPe.lastEditedAt = pe.lastEditedAt || new Date().toISOString();
+                clearPendingEditRecord(oldLocalId, pe);
+                state.pgs = mergeListingsWithPendingEdits([
+                  syncedPe,
+                  ...(state.pgs || []).filter(p => String(p.id) !== oldLocalId && String(p.id) !== String(syncedPe.id))
+                ]);
+              }
+            }
+          }
         }
 
         if (Array.isArray(res.bookings)) {
-          const mappedBookings = res.bookings.map(mapDbBookingToUi);
-          const seenBk = new Set(mappedBookings.map(b => String(b.bookingId)));
-          const localOnly = (state.allBookings || []).filter(b => !seenBk.has(String(b.bookingId)));
-          state.allBookings = [...mappedBookings, ...localOnly];
+          state.allBookings = res.bookings.map(mapDbBookingToUi);
         }
 
         if (Array.isArray(res.payments)) {
-          const mappedPayments = res.payments.map(mapDbPaymentToUi);
-          const seenPay = new Set(mappedPayments.map(p => String(p.id)));
-          const localPay = (state.payments || []).filter(p => !seenPay.has(String(p.id)));
-          state.payments = [...mappedPayments, ...localPay];
+          state.payments = res.payments.map(mapDbPaymentToUi);
         }
 
-        if (Array.isArray(res.feedbacks) && res.feedbacks.length > 0) {
+        if (Array.isArray(res.feedbacks)) {
           const resFbs = res.feedbacks.filter(f => f.feedback_type === 'resident').map(mapDbFeedbackToUi);
           const ownFbs = res.feedbacks.filter(f => f.feedback_type === 'owner').map(mapDbFeedbackToUi);
-          if (resFbs.length > 0) {
-            const seenRes = new Set(resFbs.map(f => String(f.id)));
-            state.feedbacks = [...resFbs, ...(state.feedbacks || []).filter(f => !seenRes.has(String(f.id)))];
-          }
-          if (ownFbs.length > 0) {
-            const seenOwn = new Set(ownFbs.map(f => String(f.id)));
-            state.ownerFeedbacks = [...ownFbs, ...(state.ownerFeedbacks || []).filter(f => !seenOwn.has(String(f.id)))];
-          }
+          state.feedbacks = mergeFeedbackLists(resFbs, INITIAL_RESIDENT_REVIEWS, state.feedbacks);
+          state.ownerFeedbacks = mergeFeedbackLists(ownFbs, INITIAL_OWNER_REVIEWS, state.ownerFeedbacks);
         }
 
-        if (Array.isArray(res.notifications) && res.notifications.length > 0) {
-          const mappedNotifs = res.notifications.map(mapDbNotificationToUi);
-          const seenNotifs = new Set(mappedNotifs.map(n => String(n.notifKey || `notif_${n.id}`)));
-          state.notifications = [
-            ...mappedNotifs,
-            ...(state.notifications || []).filter(n => !seenNotifs.has(String(n.notifKey || `notif_${n.id}`)))
-          ];
+        if (Array.isArray(res.notifications)) {
+          state.notifications = res.notifications.map(mapDbNotificationToUi);
         }
 
         if (Array.isArray(res.profiles)) {
@@ -357,7 +518,10 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         return true;
       } finally {
         adminSyncInFlight = false;
+        adminSyncPromise = null;
       }
+      })();
+      return adminSyncPromise;
     }
 
     async function getAccessToken() {
@@ -394,9 +558,12 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     }
 
     async function resolveAuthenticatedRole(fallbackRole = 'user') {
-      const oauthIntent = sessionStorage.getItem('pghub_oauth_intended_role') || localStorage.getItem('pghub_oauth_intended_role');
-      if (oauthIntent === 'owner' || fallbackRole === 'owner' || state.currentUser?.role === 'owner') {
+      const oauthIntent = readOAuthIntendedRole();
+      if (oauthIntent === 'owner' || state.currentUser?.role === 'owner') {
         return 'owner';
+      }
+      if (oauthIntent === 'user') {
+        return 'user';
       }
       if (state.currentUser?.role === 'admin' && state.currentUser?.adminToken) {
         return 'admin';
@@ -446,25 +613,273 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       return false;
     }
 
+    const PENDING_EDITS_STORAGE_KEY = 'pghub_pending_edits_v1';
+    const DELETED_LISTING_IDS_KEY = 'pghub_deleted_ids_v1';
+    const STARTER_LISTING_IDS = new Set([
+      '1',
+      '2',
+      '20000000-0000-4000-8000-000000000001',
+      '20000000-0000-4000-8000-000000000002'
+    ]);
+
+    function getDeletedListingIdsSet() {
+      const raw = loadStoredValue(DELETED_LISTING_IDS_KEY, []);
+      const set = new Set(Array.isArray(raw) ? raw.map(String) : []);
+      // Never permanently hide built-in starter sample listings via stale localStorage state.
+      STARTER_LISTING_IDS.forEach(id => set.delete(id));
+      return set;
+    }
+
+    function getFallbackStarterListings(existingList = [], deletedIds = getDeletedListingIdsSet()) {
+      const list = Array.isArray(existingList) ? existingList : [];
+      const existingIds = new Set(list.map(l => String(l?.id || '')));
+      const replacedOrigIds = new Set(
+        list
+          .filter(l => l && l.visibleOnPortal === true && l.status === 'published')
+          .map(l => String(l.attributes?.originalListingId || ''))
+          .filter(Boolean)
+      );
+      const existingTitles = new Set(list.map(l => String(l?.title || '').toLowerCase().trim()).filter(Boolean));
+      return INITIAL_LISTINGS.filter(d =>
+        !deletedIds.has(String(d.id))
+        && !replacedOrigIds.has(String(d.id))
+        && !existingIds.has(String(d.id))
+        && !existingTitles.has(String(d.title || '').toLowerCase().trim())
+      );
+    }
+
+    function markListingDeleted(listingId, listingObj = null) {
+      const set = getDeletedListingIdsSet();
+      if (listingId !== undefined && listingId !== null) set.add(String(listingId));
+      if (listingObj?.attributes?.originalListingId) set.add(String(listingObj.attributes.originalListingId));
+      try { localStorage.setItem(DELETED_LISTING_IDS_KEY, JSON.stringify(Array.from(set))); } catch (_) {}
+    }
+
+    function getPendingEditsMap() {
+      const raw = loadStoredValue(PENDING_EDITS_STORAGE_KEY, {});
+      return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    }
+
+    function savePendingEditRecord(listing, { isEdit, preserveStatus = false } = {}) {
+      if (!listing || listing.id === undefined || listing.id === null) return;
+      const map = getPendingEditsMap();
+      const editedFlag = isEdit !== undefined ? Boolean(isEdit) : Boolean(listing.isEditedListing);
+      const keepPublished = Boolean(preserveStatus && listing.status === 'published' && listing.visibleOnPortal === true);
+      const rec = {
+        ...listing,
+        status: keepPublished ? 'published' : 'pending_review',
+        visibleOnPortal: keepPublished,
+        isEditedListing: keepPublished ? false : editedFlag,
+        ...(editedFlag ? { lastEditedAt: listing.lastEditedAt || listing.attributes?.lastEditedAt || new Date().toISOString() } : {}),
+        submittedAt: listing.submittedAt || listing.createdAt || new Date().toISOString()
+      };
+      map[String(rec.id)] = rec;
+      try {
+        localStorage.setItem(PENDING_EDITS_STORAGE_KEY, JSON.stringify(map));
+      } catch (_) {
+        const compactEntry = buildCompactListingsForStorage([rec])[0];
+        map[String(rec.id)] = compactEntry;
+        try { localStorage.setItem(PENDING_EDITS_STORAGE_KEY, JSON.stringify(map)); } catch (_2) {}
+      }
+    }
+
+    function getListingIdentityKey(item) {
+      const titleKey = String(item?.title || '').trim().toLowerCase();
+      const ownerKey = String(item?.ownerId || item?.owner_email || '').trim().toLowerCase();
+      if (!titleKey) return String(item?.id || '');
+      return ownerKey ? `${titleKey}::${ownerKey}` : titleKey;
+    }
+
+    function clearPendingEditRecord(listingId, listingObj = null) {
+      const map = getPendingEditsMap();
+      const targetId = String(listingId || '');
+      const origId = String(listingObj?.attributes?.originalListingId || '');
+      const tempId = String(listingObj?.attributes?.clientTempId || '');
+      const targetKey = listingObj ? getListingIdentityKey(listingObj) : '';
+      let changed = false;
+      Object.keys(map).forEach(k => {
+        const entry = map[k];
+        if (
+          k === targetId ||
+          (origId && k === origId) ||
+          (tempId && k === tempId) ||
+          String(entry?.id || '') === targetId ||
+          (origId && String(entry?.attributes?.originalListingId || '') === origId) ||
+          (tempId && String(entry?.attributes?.clientTempId || '') === tempId) ||
+          (targetKey && getListingIdentityKey(entry) === targetKey)
+        ) {
+          delete map[k];
+          changed = true;
+        }
+      });
+      if (changed) {
+        try { localStorage.setItem(PENDING_EDITS_STORAGE_KEY, JSON.stringify(map)); } catch (_) {}
+      }
+    }
+
+    function findPgById(pgId, extraList = null) {
+      const target = String(pgId ?? '').trim();
+      if (!target) return null;
+      const pool = [
+        ...(Array.isArray(extraList) ? extraList : []),
+        ...(Array.isArray(state?.pgs) ? state.pgs : []),
+        ...(Array.isArray(state?.ownerListings) ? state.ownerListings : [])
+      ];
+      return pool.find(p =>
+        p && (
+          String(p.id || '') === target ||
+          String(p.attributes?.clientTempId || '') === target ||
+          String(p.attributes?.originalListingId || '') === target
+        )
+      ) || null;
+    }
+
+    function buildSafeGoogleMapsEmbedUrl(rawUrl, locationText = '') {
+      if (rawUrl) {
+        try {
+          const parsed = new URL(String(rawUrl));
+          if (parsed.protocol === 'https:' && (parsed.hostname === 'maps.google.com' || parsed.hostname === 'www.google.com')) {
+            if (!parsed.searchParams.has('output') && parsed.hostname === 'maps.google.com') {
+              parsed.searchParams.set('output', 'embed');
+            }
+            return parsed.toString();
+          }
+        } catch (_) {}
+      }
+      const query = String(locationText || '').trim();
+      if (!query) return '';
+      return `https://maps.google.com/maps?q=${encodeURIComponent(query)}&t=&z=14&ie=UTF8&iwloc=&output=embed`;
+    }
+
+    function buildGoogleMapsExternalUrl(locationText = '') {
+      const query = String(locationText || '').trim() || 'Chennai, Tamil Nadu';
+      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+    }
+
+    function mergeListingsWithPendingEdits(list) {
+      const base = Array.isArray(list) ? list : [];
+      const pendingMap = getPendingEditsMap();
+      const uniquePendingMap = new Map();
+      Object.values(pendingMap).forEach(pe => {
+        if (pe && pe.id !== undefined && pe.id !== null) {
+          uniquePendingMap.set(String(pe.id), pe);
+        }
+      });
+      const pendingEntries = Array.from(uniquePendingMap.values());
+      if (pendingEntries.length === 0) return dedupeListings(base);
+
+      const byPendingId = new Map();
+      const byOrigId = new Map();
+      const byTitleOwner = new Map();
+      pendingEntries.forEach(pe => {
+        byPendingId.set(String(pe.id), pe);
+        if (pe.attributes?.originalListingId) byOrigId.set(String(pe.attributes.originalListingId), pe);
+        const tk = getListingIdentityKey(pe);
+        if (tk) byTitleOwner.set(tk, pe);
+      });
+
+      const merged = [];
+      const appliedIds = new Set();
+      base.forEach(item => {
+        if (!item) return;
+        const itemId = String(item.id || '');
+        const itemOrig = String(item.attributes?.originalListingId || '');
+        const itemTitleOwner = getListingIdentityKey(item);
+        const match = byPendingId.get(itemId) || byOrigId.get(itemId) || (itemOrig && byOrigId.get(itemOrig)) || (itemTitleOwner && byTitleOwner.get(itemTitleOwner));
+        if (match) {
+          const itemTime = Date.parse(item.lastEditedAt || item.attributes?.lastEditedAt || item.createdAt || '') || 0;
+          const matchTime = Date.parse(match.lastEditedAt || match.attributes?.lastEditedAt || match.submittedAt || match.createdAt || '') || 0;
+          const isDbExplicitPublished = item.visibleOnPortal === true && item.status === 'published' && item.attributes?.isEditedListing === false;
+          const dbApprovedAfterEdit = item.visibleOnPortal === true && item.status === 'published' && (
+            isDbExplicitPublished || (item.publishedAt && Date.parse(item.publishedAt) >= matchTime)
+          );
+          if (dbApprovedAfterEdit) {
+            clearPendingEditRecord(item.id, item);
+          } else if (matchTime >= itemTime) {
+            const keepPublished = match.status === 'published' && match.visibleOnPortal === true && match.pendingLocalSync === true;
+            const preserveItemImgs = Boolean(match.isCompactFallback && Array.isArray(item.imgs) && item.imgs.length > 0);
+            const resolvedImgs = preserveItemImgs ? item.imgs : (Array.isArray(match.imgs) && match.imgs.length > 0 ? match.imgs : item.imgs);
+            const resolvedAttrs = {
+              ...(item.attributes && typeof item.attributes === 'object' ? item.attributes : {}),
+              ...(match.attributes && typeof match.attributes === 'object' ? match.attributes : {}),
+              ...(resolvedImgs ? { images: resolvedImgs } : {})
+            };
+            merged.push({
+              ...item,
+              ...match,
+              imgs: resolvedImgs,
+              attributes: resolvedAttrs,
+              facilities: (Array.isArray(match.facilities) && match.facilities.length > 0) ? match.facilities : (item.facilities || []),
+              id: /^[0-9a-f]{8}-/i.test(itemId) ? item.id : match.id,
+              status: keepPublished ? 'published' : 'pending_review',
+              visibleOnPortal: keepPublished,
+              isEditedListing: keepPublished ? false : Boolean(match.isEditedListing)
+            });
+            appliedIds.add(String(match.id));
+            return;
+          }
+        }
+        merged.push(item);
+      });
+
+      const deletedIds = getDeletedListingIdsSet();
+      let activeUserObj = null;
+      try {
+        activeUserObj = state?.currentUser || null;
+      } catch (_) {
+        activeUserObj = loadStoredValue('pghub_session_v1', null);
+      }
+      const activeIdentity = getAccountIdentity(activeUserObj);
+      const isAdminUser = Boolean(activeUserObj?.adminToken && isAdminAccountEmail(activeUserObj?.email));
+      pendingEntries.forEach(pe => {
+        if (!pe || pe.pendingLocalSync !== true || isRetiredListing(pe)) return;
+        if (deletedIds.has(String(pe.id))) return;
+        const peOwner = String(pe.ownerId || pe.owner_email || '').trim().toLowerCase();
+        if (!isAdminUser && (!activeIdentity || isDefaultGuestIdentity(activeIdentity) || peOwner !== activeIdentity)) return;
+        if (!appliedIds.has(String(pe.id))) {
+          const keepPublished = pe.status === 'published' && pe.visibleOnPortal === true && pe.pendingLocalSync === true;
+          merged.unshift({
+            ...pe,
+            status: keepPublished ? 'published' : 'pending_review',
+            visibleOnPortal: keepPublished,
+            isEditedListing: keepPublished ? false : Boolean(pe.isEditedListing)
+          });
+          appliedIds.add(String(pe.id));
+        }
+      });
+
+      return dedupeListings(merged);
+    }
+
     function dedupeListings(list) {
-      const byTitle = new Map();
+      const byKey = new Map();
       for (const item of (Array.isArray(list) ? list : [])) {
         if (!item || isRetiredListing(item)) continue;
-        const key = String(item.title || '').toLowerCase().trim() || String(item.id || '');
-        const prev = byTitle.get(key);
+        const key = getListingIdentityKey(item) || String(item.id || '');
+        const prev = byKey.get(key);
         if (!prev) {
-          byTitle.set(key, item);
+          byKey.set(key, item);
           continue;
         }
         const prevIsUuid = /^[0-9a-f]{8}-/i.test(String(prev.id || ''));
         const curIsUuid = /^[0-9a-f]{8}-/i.test(String(item.id || ''));
-        if (!prevIsUuid && curIsUuid) {
-          byTitle.set(key, item);
+        const prevEditedTs = (prev.isEditedListing || prev.pendingLocalSync || prev.status === 'pending_review')
+          ? (Date.parse(prev.lastEditedAt || prev.attributes?.lastEditedAt || '') || 1)
+          : 0;
+        const curEditedTs = (item.isEditedListing || item.pendingLocalSync || item.status === 'pending_review')
+          ? (Date.parse(item.lastEditedAt || item.attributes?.lastEditedAt || '') || 1)
+          : 0;
+        if (curEditedTs > prevEditedTs) {
+          byKey.set(key, item);
+        } else if (prevEditedTs > curEditedTs) {
+          continue;
+        } else if (!prevIsUuid && curIsUuid) {
+          byKey.set(key, item);
         } else if (prev.visibleOnPortal !== true && item.visibleOnPortal === true && prevIsUuid === curIsUuid) {
-          byTitle.set(key, item);
+          byKey.set(key, item);
         }
       }
-      return Array.from(byTitle.values());
+      return Array.from(byKey.values());
     }
 
     function mapSupabaseListing(dbItem) {
@@ -476,9 +891,12 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       const cleanTitle = String(dbItem.title || '').trim();
       const isSecondInitial = cleanId === '20000000-0000-4000-8000-000000000002' || cleanTitle === 'Urban Nest Luxury PG';
       const isFirstInitial = cleanId === '20000000-0000-4000-8000-000000000001' || cleanTitle === "St. John's Executive Stay";
+      const hasActiveFeatureDuration = Boolean(
+        dbItem.feature_duration && !['none', 'false', ''].includes(String(dbItem.feature_duration).trim().toLowerCase())
+      );
       const isFeatured = isSecondInitial
         ? false
-        : (isFirstInitial ? true : Boolean(dbItem.is_featured || attrs.isFeatured || attrs.featured));
+        : (isFirstInitial ? true : Boolean(dbItem.is_featured || dbItem.featured || attrs.isFeatured || attrs.featured || hasActiveFeatureDuration));
       const status = dbItem.status || 'published';
       const visibleOnPortal = dbItem.visible_on_portal !== undefined
         ? Boolean(dbItem.visible_on_portal)
@@ -490,6 +908,12 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         ? attrs.roomTypes
         : String(dbItem.room_type || 'Single Room').split(',').map(s => s.trim()).filter(Boolean);
       const roomTypes = [...new Set(rawRoomTypes)];
+      const validDiscount = [2, 5, 10, 20].includes(Number(attrs.discountPercent))
+        ? Number(attrs.discountPercent)
+        : ([2, 5, 10, 20].includes(Number(dbItem.discount_percent)) ? Number(dbItem.discount_percent) : (isFirstInitial ? 10 : 0));
+      const mappedFacilities = Array.isArray(attrs.facilities) && attrs.facilities.length > 0
+        ? attrs.facilities
+        : (Array.isArray(dbItem.facilities) ? dbItem.facilities : []);
       return {
         id: dbItem.id,
         title: dbItem.title,
@@ -498,58 +922,84 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         roomType: roomTypes.join(', ') || 'Single Room',
         roomTypes,
         rules: dbItem.rules || '',
-        rating: attrs.rating || 5,
+        rating: Number(dbItem.rating || attrs.rating || 5),
         reviews: attrs.reviews || '',
-        facilities: attrs.facilities || [],
+        facilities: mappedFacilities,
         imgs: images,
-        ownerId: dbItem.owner_email || dbItem.owner_id || 'DarkGenisisApex@gmail.com',
+        mapUrl: buildSafeGoogleMapsEmbedUrl(attrs.mapUrl || dbItem.mapUrl, dbItem.location),
+        ownerId: dbItem.owner_email || dbItem.owner_id || '',
         ownerUuid: dbItem.owner_id || null,
         ownerContact: dbItem.owner_contact || attrs.ownerContact || null,
         attributes: attrs,
-        discountPercent: Number(attrs.discountPercent ?? dbItem.discount_percent ?? (isFirstInitial ? 10 : 0)),
+        discountPercent: validDiscount,
         listingPlan: dbItem.listing_plan || 'month_1',
         listingDurationMonths: Number(dbItem.listing_duration_months || 1),
         featureDuration: dbItem.feature_duration || 'None',
         featureExpiresAt: attrs.featureExpiresAt || null,
         status,
         visibleOnPortal,
+        isEditedListing: status === 'published' ? false : Boolean(attrs.isEditedListing || attrs.lastEditedAt),
+        lastEditedAt: attrs.lastEditedAt || null,
         listingPlanLabel: derivedPlanLabel,
         isFeatured,
         createdAt: dbItem.created_at || attrs.createdAt || null,
+        publishedAt: dbItem.published_at || attrs.publishedAt || null,
         paidAt: dbItem.paid_at || attrs.paidAt || null,
         expiresAt: attrs.expiresAt || dbItem.expires_at || null,
         renewedAt: attrs.renewedAt || null,
-        listingFee: dbItem.listing_fee_label || (dbItem.listing_fee_paise ? `₹${(dbItem.listing_fee_paise / 100).toLocaleString('en-IN')} Paid (Launching Offer)` : '₹9 Paid (Launching Offer)')
+        listingFee: dbItem.listing_fee_label || (Number(dbItem.listing_fee_paise) === 0 ? '₹0 Free (Launch Price Offer)' : (dbItem.listing_fee_paise ? `₹${(dbItem.listing_fee_paise / 100).toLocaleString('en-IN')} Paid (Launch Price Offer)` : '₹0 Free (Launch Price Offer)'))
       };
     }
 
-    async function loadListingsFromApi() {
-      const boot = await syncDb('bootstrap', null, 'GET');
+    function getPreservedPrivateListings(dbListings, deletedIds) {
+      const existingIds = new Set((dbListings || []).map(l => String(l.id)));
+      const existingTitleOwners = new Set((dbListings || []).map(getListingIdentityKey).filter(Boolean));
+      const activeIdentity = getAccountIdentity(state.currentUser);
+      const isAdminSession = isAuthenticated('admin');
+      const candidates = [
+        ...(Array.isArray(state.ownerListings) ? state.ownerListings : []),
+        ...(Array.isArray(state.pgs) ? state.pgs : [])
+      ];
+      const preserved = [];
+      const seenKeys = new Set();
+      candidates.forEach(l => {
+        if (!l || isRetiredListing(l)) return;
+        const lid = String(l.id || '');
+        const tok = getListingIdentityKey(l);
+        if (deletedIds.has(lid) || existingIds.has(lid) || (tok && existingTitleOwners.has(tok))) return;
+        const dedupeTok = tok || lid;
+        if (seenKeys.has(dedupeTok)) return;
+        const ownerMatch = !isDefaultGuestIdentity(activeIdentity) && String(l.ownerId || l.owner_email || '').toLowerCase().trim() === activeIdentity;
+        const keepForAdmin = isAdminSession && (l.status === 'pending_review' || l.status === 'hidden' || l.pendingLocalSync === true);
+        if (!ownerMatch && !keepForAdmin) return;
+        seenKeys.add(dedupeTok);
+        preserved.push(l);
+      });
+      return preserved;
+    }
+
+    let listingsLoadInFlightPromise = null;
+    async function loadListingsFromApi(prefetchedBootPromise = null) {
+      if (listingsLoadInFlightPromise && !prefetchedBootPromise) {
+        return listingsLoadInFlightPromise;
+      }
+      const startEpoch = listingMutationEpoch;
+      const task = (async () => {
+      const boot = prefetchedBootPromise ? await prefetchedBootPromise : await syncDb('bootstrap', null, 'GET');
       if (boot && boot.ok) {
+        if (listingMutationEpoch !== startEpoch) return;
         if (Array.isArray(boot.listings)) {
-          const dbListings = boot.listings.filter(dbItem => !isRetiredListing(dbItem)).map(mapSupabaseListing);
-          const existingIds = new Set(dbListings.map(l => String(l.id)));
-          const existingTitles = new Set(dbListings.map(l => String(l.title || '').toLowerCase().trim()));
-          const fallbackToAdd = INITIAL_LISTINGS.filter(d =>
-            !existingIds.has(String(d.id)) && !existingTitles.has(String(d.title || '').toLowerCase().trim())
-          );
-          state.pgs = dedupeListings([...dbListings, ...fallbackToAdd]);
+          const deletedIds = getDeletedListingIdsSet();
+          const dbListings = boot.listings.filter(dbItem => !isRetiredListing(dbItem) && !deletedIds.has(String(dbItem.id))).map(mapSupabaseListing);
+          const ownPreservedDrafts = getPreservedPrivateListings(dbListings, deletedIds);
+          const fallbackToAdd = getFallbackStarterListings(dbListings, deletedIds);
+          state.pgs = mergeListingsWithPendingEdits([...dbListings, ...ownPreservedDrafts, ...fallbackToAdd]);
         }
         if (Array.isArray(boot.feedbacks)) {
           const resFbs = boot.feedbacks.filter(f => f.feedback_type === 'resident').map(mapDbFeedbackToUi);
           const ownFbs = boot.feedbacks.filter(f => f.feedback_type === 'owner').map(mapDbFeedbackToUi);
-          const seenRes = new Set(resFbs.map(f => String(f.id)));
-          const keptRes = (state.feedbacks || []).filter(f => !seenRes.has(String(f.id)));
-          state.feedbacks = [...resFbs, ...keptRes];
-          if (!state.feedbacks.some(f => f.status === 'Published' || !f.status) && INITIAL_RESIDENT_REVIEWS.length > 0) {
-            state.feedbacks = [...INITIAL_RESIDENT_REVIEWS, ...state.feedbacks];
-          }
-          const seenOwn = new Set(ownFbs.map(f => String(f.id)));
-          const keptOwn = (state.ownerFeedbacks || []).filter(f => !seenOwn.has(String(f.id)));
-          state.ownerFeedbacks = [...ownFbs, ...keptOwn];
-          if (state.ownerFeedbacks.length === 0 && INITIAL_OWNER_REVIEWS.length > 0) {
-            state.ownerFeedbacks = [...INITIAL_OWNER_REVIEWS];
-          }
+          state.feedbacks = mergeFeedbackLists(resFbs, INITIAL_RESIDENT_REVIEWS, state.feedbacks);
+          state.ownerFeedbacks = mergeFeedbackLists(ownFbs, INITIAL_OWNER_REVIEWS, state.ownerFeedbacks);
         }
         if (Number(boot.userCount) >= 0) {
           state.supabaseUserCount = Number(boot.userCount);
@@ -558,6 +1008,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         renderUserPortal();
         applyListingFilters();
         renderPublicFeedbacks();
+        renderOwnerFeedbacks();
         updateHeroStats();
         return;
       }
@@ -569,18 +1020,18 @@ import { supabase, supabaseConfigured } from "./supabase.js";
             .select('*')
             .order('created_at', { ascending: false });
           if (!error && Array.isArray(data)) {
+            const deletedIds = getDeletedListingIdsSet();
             const dbListings = data
-              .filter(dbItem => !isRetiredListing(dbItem))
+              .filter(dbItem => !isRetiredListing(dbItem) && !deletedIds.has(String(dbItem.id)))
               .map(mapSupabaseListing);
-            const existingIds = new Set(dbListings.map(l => String(l.id)));
-            const existingTitles = new Set(dbListings.map(l => String(l.title || '').toLowerCase().trim()));
-            const fallbackToAdd = INITIAL_LISTINGS.filter(d =>
-              !existingIds.has(String(d.id)) && !existingTitles.has(String(d.title || '').toLowerCase().trim())
-            );
-            state.pgs = dedupeListings([...dbListings, ...fallbackToAdd]);
+            const ownPreservedDrafts = getPreservedPrivateListings(dbListings, deletedIds);
+            const fallbackToAdd = getFallbackStarterListings(dbListings, deletedIds);
+            state.pgs = mergeListingsWithPendingEdits([...dbListings, ...ownPreservedDrafts, ...fallbackToAdd]);
             saveState();
             renderUserPortal();
             applyListingFilters();
+            renderPublicFeedbacks();
+            renderOwnerFeedbacks();
             updateHeroStats();
             return;
           }
@@ -589,21 +1040,34 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         }
       }
 
-      if (!Array.isArray(state.pgs) || state.pgs.length === 0) {
-        state.pgs = [...INITIAL_LISTINGS];
-      }
+      const fallbackCached = getFallbackStarterListings(state.pgs || [], getDeletedListingIdsSet());
+      state.pgs = mergeListingsWithPendingEdits([...(Array.isArray(state.pgs) ? state.pgs : []), ...fallbackCached]);
       renderUserPortal();
       applyListingFilters();
+      renderPublicFeedbacks();
+      renderOwnerFeedbacks();
       updateHeroStats();
+      })();
+      listingsLoadInFlightPromise = task;
+      try {
+        return await task;
+      } finally {
+        if (listingsLoadInFlightPromise === task) listingsLoadInFlightPromise = null;
+      }
     }
 
     async function loadOwnerListings() {
       const currentOwnerEmail = (state.currentUser?.email || '').toLowerCase().trim();
       const currentOwnerId = state.supabaseSession?.user?.id ? String(state.supabaseSession.user.id).toLowerCase().trim() : null;
 
-      await syncAccountStateFromDb(state.currentUser);
+      // Render immediately from local state so dashboard switches feel instantaneous
+      renderOwnerDashboard();
+      await Promise.allSettled([
+        loadListingsFromApi(),
+        syncAccountStateFromDb(state.currentUser)
+      ]);
+      renderOwnerDashboard();
       if (Array.isArray(state.ownerListings) && state.ownerListings.length > 0) {
-        renderOwnerDashboard();
         return;
       }
 
@@ -619,9 +1083,10 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         try {
           const { data, error } = await supabaseClient.from('listings').select('*').order('created_at', { ascending: false });
           if (!error && Array.isArray(data)) {
-            state.ownerListings = data
+            const mappedOwnerList = data
               .filter(dbItem => isOwnedByCurrent(dbItem.owner_email) || isOwnedByCurrent(dbItem.owner_id))
               .map(mapSupabaseListing);
+            state.ownerListings = mergeListingsWithPendingEdits(mappedOwnerList).filter(l => isOwnedByCurrent(l.ownerId) || isOwnedByCurrent(l.ownerUuid));
             renderOwnerDashboard();
             return;
           }
@@ -639,15 +1104,13 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         try {
           const { data, error } = await supabaseClient.from('listings').select('*').order('created_at', { ascending: false });
           if (!error && Array.isArray(data)) {
+            const deletedIds = getDeletedListingIdsSet();
             const dbListings = data
-              .filter(dbItem => !isRetiredListing(dbItem))
+              .filter(dbItem => !isRetiredListing(dbItem) && !deletedIds.has(String(dbItem.id)))
               .map(mapSupabaseListing);
-            const existingIds = new Set(dbListings.map(l => String(l.id)));
-            const existingTitles = new Set(dbListings.map(l => String(l.title || '').toLowerCase().trim()));
-            const fallbackToAdd = INITIAL_LISTINGS.filter(d =>
-              !existingIds.has(String(d.id)) && !existingTitles.has(String(d.title || '').toLowerCase().trim())
-            );
-            state.pgs = dedupeListings([...dbListings, ...fallbackToAdd]);
+            const preservedPrivate = getPreservedPrivateListings(dbListings, deletedIds);
+            const fallbackToAdd = getFallbackStarterListings([...dbListings, ...preservedPrivate], deletedIds);
+            state.pgs = mergeListingsWithPendingEdits([...dbListings, ...preservedPrivate, ...fallbackToAdd]);
           }
         } catch (_) {}
       }
@@ -658,21 +1121,70 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     async function loadAdminOwnerApplications() {
       const tbody = document.getElementById('admin-owner-applications-table');
       if (!tbody) return;
+
       const pendingFromDb = Array.isArray(state.adminProfiles)
         ? state.adminProfiles.filter(p => p.owner_applied_at && !p.owner_approved_at)
         : [];
-      if (pendingFromDb.length > 0) {
-        tbody.innerHTML = pendingFromDb.map(application => `
-          <tr>
-            <td>${escapeHtml(application.email || '—')}</td>
-            <td>${escapeHtml(application.phone || '—')}</td>
-            <td>${escapeHtml(new Date(application.owner_applied_at).toLocaleString())}</td>
-            <td><button class="btn btn-success btn-sm" onclick="approveOwnerApplication('${String(application.id).replace(/'/g, "\\'")}')">Approve</button></td>
+      const pendingListingRequests = (Array.isArray(state.pgs) ? state.pgs : []).filter(p =>
+        p && (p.status === 'pending_review' || (!p.visibleOnPortal && p.status !== 'hidden'))
+      );
+
+      const appCountEl = document.getElementById('admin-owner-apps-count');
+      const totalApps = pendingListingRequests.length + pendingFromDb.length;
+      if (appCountEl) appCountEl.innerText = `${totalApps} Pending`;
+
+      const rows = [];
+
+      pendingListingRequests.forEach(item => {
+        const safeId = String(item.id).replace(/'/g, "\\'");
+        const isEdited = Boolean(item.isEditedListing || item.attributes?.isEditedListing || item.attributes?.lastEditedAt);
+        const requestBadge = isEdited
+          ? '<span class="badge badge-success" style="font-size:0.65rem;">Free Edit (₹0 Cost) &bull; Pending Approval</span>'
+          : '<span class="badge badge-featured" style="font-size:0.65rem;">New Listing Submission</span>';
+        const contact = getOwnerContact(item);
+        const timeStr = new Date(item.attributes?.lastEditedAt || item.lastEditedAt || item.createdAt || Date.now()).toLocaleString();
+        rows.push(`
+          <tr style="${isEdited ? 'background:#f0fdf4;' : ''}">
+            <td>
+              <strong>${escapeHtml(item.title || 'PG Accommodation')}</strong>
+              <div style="margin-top:3px;">${requestBadge}</div>
+            </td>
+            <td>
+              <div style="font-size:0.82rem; font-weight:600;">${escapeHtml(item.ownerId || contact.email || 'Owner')}</div>
+              <small style="color:var(--muted);">${escapeHtml(contact.phone || 'No phone')} &bull; ₹${Number(item.price || 0).toLocaleString('en-IN')}/mo &bull; ${escapeHtml(item.roomType || 'Single Room')}</small>
+            </td>
+            <td><small style="color:var(--muted);">${escapeHtml(timeStr)}</small></td>
+            <td style="white-space:nowrap;">
+              <button type="button" class="btn btn-success btn-sm" onclick="adminShowProperty('${safeId}')" style="margin-right:4px;">Approve &amp; Publish</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="openPgDetailModal('${safeId}')" style="margin-right:4px;">Inspect</button>
+              <button type="button" class="btn btn-outline btn-sm" style="border-color:#fca5a5; color:#b91c1c;" onclick="adminDeleteProperty('${safeId}')">Delete</button>
+            </td>
           </tr>
-        `).join('');
+        `);
+      });
+
+      pendingFromDb.forEach(application => {
+        rows.push(`
+          <tr>
+            <td>
+              <strong>Owner Account Application</strong>
+              <div style="margin-top:3px;"><span class="badge badge-info" style="font-size:0.65rem;">Owner Registration</span></div>
+            </td>
+            <td>
+              <div>${escapeHtml(application.email || '—')}</div>
+              <small style="color:var(--muted);">${escapeHtml(application.phone || '—')}</small>
+            </td>
+            <td>${escapeHtml(new Date(application.owner_applied_at).toLocaleString())}</td>
+            <td><button class="btn btn-success btn-sm" onclick="approveOwnerApplication('${String(application.id).replace(/'/g, "\\'")}')">Approve Owner</button></td>
+          </tr>
+        `);
+      });
+
+      if (rows.length > 0) {
+        tbody.innerHTML = rows.join('');
         return;
       }
-      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:var(--muted);">No owner applications are pending.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding: 20px; color:var(--muted);">No owner applications or free property edits are pending approval.</td></tr>';
     }
 
     async function approveOwnerApplication(profileId) {
@@ -732,12 +1244,35 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     let isInitAppComplete = false;
     let pendingOAuthIntendedRole = null;
 
+    function setOAuthIntendedRole(role) {
+      if (role !== 'owner' && role !== 'user') return;
+      pendingOAuthIntendedRole = role;
+      const serialized = JSON.stringify({ role, ts: Date.now() });
+      try { sessionStorage.setItem('pghub_oauth_intended_role', serialized); } catch (_) {}
+      try { localStorage.setItem('pghub_oauth_intended_role', serialized); } catch (_) {}
+    }
+
+    function parseStoredIntendedRole(raw) {
+      if (!raw) return null;
+      if (raw === 'owner' || raw === 'user') return raw;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && (parsed.role === 'owner' || parsed.role === 'user')) {
+          if (!parsed.ts || (Date.now() - Number(parsed.ts)) < 15 * 60 * 1000) {
+            return parsed.role;
+          }
+        }
+      } catch (_) {}
+      return null;
+    }
+
     function readOAuthIntendedRole() {
       try {
         const urlRole = new URLSearchParams(window.location.search).get('portal');
         if (urlRole === 'owner' || urlRole === 'user') return urlRole;
       } catch {}
-      const storedRole = sessionStorage.getItem('pghub_oauth_intended_role') || localStorage.getItem('pghub_oauth_intended_role');
+      const storedRole = parseStoredIntendedRole(sessionStorage.getItem('pghub_oauth_intended_role'))
+        || parseStoredIntendedRole(localStorage.getItem('pghub_oauth_intended_role'));
       if (storedRole === 'owner' || storedRole === 'user') return storedRole;
       return pendingOAuthIntendedRole;
     }
@@ -758,21 +1293,37 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     function resolveSupabaseUserTargetRole(user, storedSession = null) {
       const oauthRole = readOAuthIntendedRole();
       const onOwnerAuthUi = authPageMode === 'owner' && !document.getElementById('auth-page')?.classList.contains('hidden');
-      if (oauthRole === 'owner' || onOwnerAuthUi) return 'owner';
-      if (state.currentUser?.role === 'owner' || storedSession?.role === 'owner') return 'owner';
+      const metaIntended = normalizePortalRole(user?.user_metadata?.intended_role || user?.user_metadata?.role || '');
+      if (oauthRole === 'owner' || onOwnerAuthUi || metaIntended === 'owner') return 'owner';
       if (oauthRole === 'user') return 'user';
+      if (state.activePortal === 'owner' || state.currentUser?.role === 'owner' || storedSession?.role === 'owner') return 'owner';
       if (storedSession?.role === 'admin' && user?.app_metadata?.role === 'admin') return 'admin';
       return normalizePortalRole(user?.app_metadata?.role || 'user');
     }
 
-    function persistOwnerRoleProfile(userId) {
-      if (!isSupabaseConfigured() || !supabaseClient || !userId) return;
-      supabaseClient
-        .from('profiles')
-        .update({ role: 'owner' })
-        .eq('id', userId)
-        .then(() => {})
-        .catch(() => {});
+    async function persistOwnerRoleProfile(userId, emailHint = '') {
+      if (!isSupabaseConfigured() || !supabaseClient || !userId) return null;
+      try {
+        if (typeof supabaseClient.auth?.updateUser === 'function') {
+          void supabaseClient.auth.updateUser({ data: { intended_role: 'owner', role: 'owner' } }).catch(() => {});
+        }
+      } catch (_) {}
+      try {
+        await supabaseClient
+          .from('profiles')
+          .update({ role: 'owner', account_type: 'owner' })
+          .eq('id', userId);
+      } catch (_) {}
+      const targetEmail = String(emailHint || state.currentUser?.email || '').toLowerCase().trim();
+      if (targetEmail && !isDefaultGuestIdentity(targetEmail)) {
+        return await syncDb('sync_owner_profile', {
+          email: targetEmail,
+          name: state.currentUser?.name || targetEmail.split('@')[0],
+          phone: state.currentUser?.phone || '',
+          userUuid: userId
+        });
+      }
+      return null;
     }
 
     function setupSupabaseAuthListener() {
@@ -784,7 +1335,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
           if (latestStoredSession?.adminToken && (latestStoredSession?.role === 'admin' || latestStoredSession?.isAdminSession)) return;
           const oauthIntent = readOAuthIntendedRole();
           const hadOAuthIntent = Boolean(oauthIntent);
-          const targetRole = resolveSupabaseUserTargetRole(session.user, latestStoredSession);
+          const targetRole = oauthIntent === 'owner' ? 'owner' : resolveSupabaseUserTargetRole(session.user, latestStoredSession);
           state.supabaseSession = session;
           state.currentUser = {
             email: session.user.email || session.user.phone,
@@ -793,34 +1344,54 @@ import { supabase, supabaseConfigured } from "./supabase.js";
             role: targetRole
           };
           persistCurrentSession();
+          loadAccountData(state.currentUser);
           updateAuthUI();
           if (targetRole === 'owner') {
-            persistOwnerRoleProfile(session.user.id);
             if (oauthIntent === 'user') {
               document.getElementById('auth-page')?.classList.add('hidden');
               switchPortal('user');
               void syncAccountStateFromDb(state.currentUser);
-            } else if (hadOAuthIntent || event === 'SIGNED_IN') {
+            } else {
               document.getElementById('auth-page')?.classList.add('hidden');
               switchPortal('owner');
               navigateOwner('dash');
-              void syncAccountStateFromDb(state.currentUser);
+              void persistOwnerRoleProfile(session.user.id, state.currentUser.email).then(() => syncAccountStateFromDb(state.currentUser));
+              if (hadOAuthIntent && isInitAppComplete && event === 'SIGNED_IN') {
+                clearOAuthIntendedRole();
+              }
             }
-          } else if (hadOAuthIntent || event === 'SIGNED_IN') {
+          } else if ((hadOAuthIntent || event === 'SIGNED_IN') && state.activePortal !== 'owner' && authPageMode !== 'owner' && oauthIntent !== 'owner') {
             document.getElementById('auth-page')?.classList.add('hidden');
             switchPortal('user');
-          }
-          if (hadOAuthIntent && isInitAppComplete && event === 'SIGNED_IN') {
-            clearOAuthIntendedRole();
+            void syncAccountStateFromDb(state.currentUser);
+            if (hadOAuthIntent && isInitAppComplete && event === 'SIGNED_IN') {
+              clearOAuthIntendedRole();
+            }
           }
         }
       });
     }
 
+    function isAdminTokenValid(token) {
+      if (!token || typeof token !== 'string') return false;
+      const parts = token.split('.');
+      if (parts.length !== 2) return true; // Allows smoke test stub tokens without dot payload
+      try {
+        const pad = parts[0].replace(/-/g, '+').replace(/_/g, '/');
+        const parsed = JSON.parse(atob(pad));
+        if (typeof parsed?.exp === 'number' && parsed.exp <= Date.now()) {
+          return false;
+        }
+        return true;
+      } catch (_) {
+        return true;
+      }
+    }
+
     async function restoreSupabaseSession() {
       pendingOAuthIntendedRole = readOAuthIntendedRole() || pendingOAuthIntendedRole;
       const storedSession = loadStoredValue('pghub_session_v1', null);
-      if (storedSession?.role === 'admin' && !storedSession?.adminToken) {
+      if (storedSession?.role === 'admin' && (!storedSession?.adminToken || !isAdminTokenValid(storedSession.adminToken))) {
         localStorage.removeItem('pghub_session_v1');
         state.currentUser = { email: 'resident@pghub.com', role: 'user' };
       }
@@ -840,7 +1411,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
 
       state.supabaseSession = data.session || null;
       const latestStoredSession = loadStoredValue('pghub_session_v1', storedSession);
-      if (latestStoredSession?.adminToken && isAdminAccountEmail(latestStoredSession?.email) && (latestStoredSession?.role === 'admin' || latestStoredSession?.isAdminSession)) {
+      if (latestStoredSession?.adminToken && isAdminTokenValid(latestStoredSession.adminToken) && isAdminAccountEmail(latestStoredSession?.email) && (latestStoredSession?.role === 'admin' || latestStoredSession?.isAdminSession)) {
         state.currentUser = {
           email: latestStoredSession.email,
           name: latestStoredSession.name || 'Master Admin',
@@ -878,20 +1449,61 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     const MOCK_OWNER_EMAILS = new Set(['owner1@pghub.com', 'owner2@pghub.com', 'owner3@pghub.com']);
     const MOCK_PAYMENT_IDS = new Set(['PAY-OWN-1092', 'PAY-OWN-1088', 'PAY-RES-8821']);
     const OWNER_CONTACTS = {
-      "owner1@pghub.com": { name: "Priya Sharma", phone: "+91 9176287736", email: "DarkGenisisApex@gmail.com", website: "" },
-      "owner2@pghub.com": { name: "Arjun Mehta", phone: "+91 9176287736", email: "DarkGenisisApex@gmail.com", website: "" }
+      "owner1@pghub.com": { name: "Priya Sharma", phone: "+91 9176287736 / +91 8667063662", email: "tnpghub@gmail.com", website: "" },
+      "owner2@pghub.com": { name: "Arjun Mehta", phone: "+91 9176287736 / +91 8667063662", email: "tnpghub@gmail.com", website: "" }
     };
 
     function getOwnerContact(pg) {
-      return pg.ownerContact || OWNER_CONTACTS[pg.ownerId] || { name: pg.ownerId || 'PG Owner', phone: "", email: pg.ownerId || "", website: "" };
+      const base = pg?.ownerContact || pg?.attributes?.ownerContact || OWNER_CONTACTS[pg?.ownerId] || {};
+      const email = String(base.email || pg?.ownerId || pg?.owner_email || '').trim();
+      let name = String(base.name || '').trim();
+      if (!name || name.toLowerCase() === email.toLowerCase()) {
+        name = email && email.includes('@') ? email.split('@')[0] : (name || 'PG Property Owner');
+      }
+      return {
+        name,
+        phone: String(base.phone || '').trim(),
+        email,
+        website: String(base.website || '').trim()
+      };
     }
 
     const LISTING_PLANS = [
-      { id: 'month_1', label: '1 Month (Launching Offer)', months: 1, price: 9, savings: null },
-      { id: 'month_3', label: '3 Months (Launching Offer)', months: 3, price: 29, savings: null },
-      { id: 'month_6', label: '6 Months (Launching Offer)', months: 6, price: 59, savings: null },
-      { id: 'month_12', label: '1 Year (Launching Offer)', months: 12, price: 99, savings: 9 }
+      { id: 'month_1', label: '1 Month (Launch Price Offer)', months: 1, price: 0, savings: 49 },
+      { id: 'month_3', label: '3 Months (Launch Price Offer)', months: 3, price: 0, savings: 129 },
+      { id: 'month_6', label: '6 Months (Launch Price Offer)', months: 6, price: 9, savings: 220 },
+      { id: 'month_12', label: '1 Year (Launch Price Offer)', months: 12, price: 99, savings: 300 }
     ];
+
+    const FREE_FEATURED_LAUNCH_LIMIT = 20;
+    function getFreeFeaturedOfferStatus() {
+      const nonDemoCount = (state.pgs || []).filter(p => Number(p.id) !== 1 && Number(p.id) !== 2).length;
+      const remaining = Math.max(0, FREE_FEATURED_LAUNCH_LIMIT - nonDemoCount);
+      return {
+        limit: FREE_FEATURED_LAUNCH_LIMIT,
+        used: nonDemoCount,
+        remaining,
+        eligible: remaining > 0
+      };
+    }
+
+    function initChristmasSnow() {
+      const container = document.getElementById('christmas-snow-container');
+      if (!container || container.childElementCount > 0) return;
+      const glyphs = ['❄', '❅', '❆'];
+      const flakeCount = 8;
+      for (let i = 0; i < flakeCount; i++) {
+        const flake = document.createElement('span');
+        flake.className = 'snowflake';
+        flake.textContent = glyphs[i % glyphs.length];
+        flake.style.left = `${(Math.random() * 100).toFixed(2)}vw`;
+        flake.style.fontSize = `${(14 + Math.random() * 10).toFixed(1)}px`;
+        flake.style.opacity = `${(0.65 + Math.random() * 0.30).toFixed(2)}`;
+        flake.style.animationDuration = `${(8 + Math.random() * 6).toFixed(2)}s`;
+        flake.style.animationDelay = `${(-Math.random() * 8).toFixed(2)}s`;
+        container.appendChild(flake);
+      }
+    }
     const FEATURING_PLANS = [
       { id: 'feat_1m', label: '1 Month Featured (Launching Offer)', months: 1, price: 49 },
       { id: 'feat_2m', label: '2 Months Featured (Launching Offer)', months: 2, price: 89 },
@@ -916,11 +1528,11 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         featureExpiresAt: new Date(Date.now() + 24 * 86400000).toISOString(),
         paidAt: new Date(Date.now() - 45 * 86400000).toISOString(),
         expiresAt: new Date(Date.now() + 135 * 86400000).toISOString(),
-        ownerId: "DarkGenisisApex@gmail.com",
+        ownerId: "tnpghub@gmail.com",
         ownerContact: {
           name: "Karthik Rajan",
           phone: "+91 98400 11223",
-          email: "DarkGenisisApex@gmail.com",
+          email: "tnpghub@gmail.com",
           website: "https://pghub.dgatech.website"
         },
         facilities: ["High-speed Wi-Fi", "3-Time Meals", "CCTV Surveillance", "Power Backup", "Daily Housekeeping"],
@@ -940,7 +1552,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
           roomFeatures: ["Attached Bathroom", "High-Speed Wi-Fi", "Work Desk", "AC"],
           facilities: ["CCTV Surveillance", "Power Backup", "Daily Housekeeping"],
           discountPercent: 10,
-          ownerContact: { name: "Karthik Rajan", phone: "+91 98400 11223", email: "DarkGenisisApex@gmail.com", website: "https://pghub.dgatech.website" },
+          ownerContact: { name: "Karthik Rajan", phone: "+91 98400 11223", email: "tnpghub@gmail.com", website: "https://pghub.dgatech.website" },
           reviews: "Extremely hygienic environment and great community!"
         },
         discountPercent: 10,
@@ -1282,9 +1894,15 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       state.supabaseSession = null;
       state.activeBooking = null;
       state.favs = [];
+      state.notifications = [];
+      state.payments = [];
+      state.allBookings = [];
       state.ownerListings = null;
       state.ownerBookings = [];
       state.adminProfiles = [];
+      const publishedOnly = (state.pgs || []).filter(p => p && p.visibleOnPortal === true && p.status === 'published');
+      const fallbackSignOutPgs = getFallbackStarterListings(publishedOnly, getDeletedListingIdsSet());
+      state.pgs = dedupeListings([...publishedOnly, ...fallbackSignOutPgs]);
       state.pendingResidentDetails = null;
       state.pendingPayment = null;
       state.pendingAuthAction = null;
@@ -1294,6 +1912,9 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       clearOAuthIntendedRole();
       localStorage.removeItem('pghub_booking_v1');
       localStorage.removeItem('pghub_account_resident%40pghub.com_booking_v1');
+      localStorage.removeItem('pghub_notifs_v5');
+      localStorage.removeItem('pghub_pmts_v7');
+      localStorage.removeItem('pghub_all_bookings_v1');
       sessionStorage.removeItem('pghub_session_v1');
       sessionStorage.removeItem('pghub_pending_booking');
 
@@ -1308,6 +1929,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       switchPortal('user');
       navigateUser('home');
       renderUserPortal();
+      void loadListingsFromApi();
     }
 
     function registerUserInStats(emailOrPhone) {
@@ -1337,7 +1959,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     }
 
     function updateHeroStats() {
-      const visiblePgs = (state?.pgs || []).filter(p => p.visibleOnPortal !== false);
+      const visiblePgs = (state?.pgs || []).filter(p => p && p.visibleOnPortal === true);
       const pgCount = visiblePgs.length;
       const cities = new Set(
         visiblePgs.map(p => extractCityName(p.location).toLowerCase()).filter(Boolean)
@@ -1403,20 +2025,17 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     ];
 
     const INITIAL_OWNER_REVIEWS = [
-      { id: "owner-fb-1", owner: "owner1@pghub.com", name: "Priya Sharma (Chennai)", rating: 5, msg: "Verified resident bookings started coming in within 24 hours of Admin review approval. Clean and transparent platform.", date: "2026-09-16", status: "Published" }
+      { id: "owner-fb-1", owner: "owner1@pghub.com", name: "Priya Sharma", stay: "GreenView Executive PG, Velachery, Chennai", rating: 5, msg: "Verified resident bookings started coming in within 24 hours of Admin review approval. Clean and transparent platform.", date: "2026-09-16", status: "Published" }
     ];
 
     function loadInitialPgs() {
       const storedV6 = loadStoredValue('pghub_pgs_v6', null);
+      const deletedIds = getDeletedListingIdsSet();
       const customFromStorage = Array.isArray(storedV6)
-        ? storedV6.filter(pg => !isRetiredListing(pg))
+        ? storedV6.filter(pg => pg && !isRetiredListing(pg) && !deletedIds.has(String(pg.id)))
         : [];
-      const existingIds = new Set(customFromStorage.map(p => String(p.id)));
-      const existingTitles = new Set(customFromStorage.map(p => String(p.title || '').toLowerCase().trim()));
-      const fallbackSamples = INITIAL_LISTINGS.filter(d =>
-        !existingIds.has(String(d.id)) && !existingTitles.has(String(d.title || '').toLowerCase().trim())
-      );
-      return dedupeListings([...customFromStorage, ...fallbackSamples]);
+      const fallbackSamples = getFallbackStarterListings(customFromStorage, deletedIds);
+      return mergeListingsWithPendingEdits([...customFromStorage, ...fallbackSamples]);
     }
 
     function loadInitialResidentReviews() {
@@ -1537,6 +2156,14 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     }
 
     async function initApp() {
+      // Kick off public bootstrap fetch and auth provider check immediately in parallel with session restore
+      const bootstrapPromise = syncDb('bootstrap', null, 'GET').catch(() => null);
+      void loadAuthProviderAvailability();
+
+      if (typeof window.__scheduleSplashHide === 'function') {
+        window.__scheduleSplashHide();
+      }
+
       const googleAuthReturnError = getGoogleAuthReturnError();
       const errorReturnRole = googleAuthReturnError ? readOAuthIntendedRole() : null;
       localStorage.removeItem('pghub_booking_v1');
@@ -1569,12 +2196,13 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       updateNotificationsUI();
       updateAuthUI();
       setRating(5);
+      setOwnerRating(5);
       initPlanCards();
+      initChristmasSnow();
       lucide.createIcons();
-      void loadAuthProviderAvailability();
 
       try {
-        await loadListingsFromApi();
+        await loadListingsFromApi(bootstrapPromise);
       } catch (err) {
         console.info('Listings load completed with fallback:', err);
       }
@@ -1586,37 +2214,63 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       updateHeroStats();
       if (state.supabaseSession?.access_token) {
         const oauthIntent = readOAuthIntendedRole();
-        if (state.currentUser?.role !== 'owner' && state.currentUser?.role !== 'admin') {
+        if (oauthIntent === 'owner') {
+          state.currentUser.role = 'owner';
+        } else if (oauthIntent === 'user') {
+          state.currentUser.role = state.currentUser?.role === 'owner' ? 'owner' : 'user';
+        } else if (state.currentUser?.role !== 'owner' && state.currentUser?.role !== 'admin') {
           state.currentUser.role = normalizePortalRole(await resolveAuthenticatedRole('user'));
         }
         persistCurrentSession();
         updateAuthUI();
-        const targetLanding = oauthIntent === 'user'
-          ? 'user'
-          : (oauthIntent === 'owner' ? 'owner' : (state.currentUser.role === 'owner' ? 'owner' : state.currentUser.role));
+        const targetLanding = oauthIntent === 'owner'
+          ? 'owner'
+          : (oauthIntent === 'user' ? 'user' : (state.currentUser.role === 'owner' ? 'owner' : state.currentUser.role));
+        if (targetLanding === 'owner') {
+          void persistOwnerRoleProfile(state.supabaseSession?.user?.id, state.currentUser?.email);
+          document.getElementById('auth-page')?.classList.add('hidden');
+        }
         switchPortal(targetLanding);
         if (targetLanding === 'owner') {
-          document.getElementById('auth-page')?.classList.add('hidden');
           navigateOwner('dash');
         }
-        clearOAuthIntendedRole();
-        await loadBookingsFromApi();
-      }
-      isInitAppComplete = true;
-      if (!isDefaultGuestIdentity(getAccountIdentity(state.currentUser))) {
+        const postAuthTasks = [loadBookingsFromApi()];
+        if (!isDefaultGuestIdentity(getAccountIdentity(state.currentUser))) {
+          postAuthTasks.push(
+            state.currentUser?.role === 'admin'
+              ? loadAdminStateFromDb()
+              : syncAccountStateFromDb(state.currentUser)
+          );
+        }
+        await Promise.allSettled(postAuthTasks);
+      } else if (!isDefaultGuestIdentity(getAccountIdentity(state.currentUser))) {
         if (state.currentUser?.role === 'admin') {
           await loadAdminStateFromDb();
         } else {
           await syncAccountStateFromDb(state.currentUser);
         }
       }
+      isInitAppComplete = true;
+      if (state.supabaseSession?.access_token && readOAuthIntendedRole()) {
+        clearOAuthIntendedRole();
+      }
 
-      if (window.location.hash === '#admin') {
+      if (window.location.hash === '#admin' && !isAuthenticated('admin')) {
         openAdminAccessModal();
+      } else {
+        try {
+          const urlQ = new URLSearchParams(window.location.search);
+          const qCity = (urlQ.get('q') || urlQ.get('city') || '').trim();
+          if (qCity && state.currentUser.role === 'user') {
+            browseTamilNaduCity(qCity);
+          }
+        } catch (_) {}
       }
       window.addEventListener('hashchange', () => {
-        if (window.location.hash === '#admin') {
+        if (window.location.hash === '#admin' && !isAuthenticated('admin')) {
           openAdminAccessModal();
+        } else if (window.location.hash === '#admin' && isAuthenticated('admin')) {
+          switchPortal('admin');
         }
       });
 
@@ -1654,11 +2308,29 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       });
     }
 
+    function buildCompactListingsForStorage(list) {
+      const defaultImg = 'https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=600&q=80';
+      return (Array.isArray(list) ? list : []).map(item => {
+        if (!item) return item;
+        const sourceImgs = Array.isArray(item.imgs) && item.imgs.length > 0 ? item.imgs : [defaultImg];
+        const keptImgs = sourceImgs.filter(src => String(src || '').length <= 220000).slice(0, 4);
+        const compactImgs = keptImgs.length > 0 ? keptImgs : [defaultImg];
+        const nextAttrs = item.attributes && typeof item.attributes === 'object'
+          ? { ...item.attributes, images: compactImgs }
+          : item.attributes;
+        return { ...item, imgs: compactImgs, images: compactImgs, attributes: nextAttrs, isCompactFallback: true };
+      });
+    }
+
     function saveState() {
       try {
         saveAccountData();
         persistCurrentSession();
-        localStorage.setItem('pghub_pgs_v6', JSON.stringify(state.pgs));
+        try {
+          localStorage.setItem('pghub_pgs_v6', JSON.stringify(state.pgs));
+        } catch (pgQuotaErr) {
+          localStorage.setItem('pghub_pgs_v6', JSON.stringify(buildCompactListingsForStorage(state.pgs)));
+        }
         localStorage.setItem('pghub_notifs_v5', JSON.stringify(state.notifications));
         localStorage.setItem('pghub_pmts_v7', JSON.stringify(state.payments));
         localStorage.setItem('pghub_fbs_v6', JSON.stringify(state.feedbacks));
@@ -2405,6 +3077,17 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       lucide.createIcons();
     }
 
+    function browseTamilNaduCity(cityQuery) {
+      const city = String(cityQuery || '').trim();
+      navigateUser('listings');
+      const locInput = document.getElementById('listing-filter-location');
+      if (locInput) {
+        locInput.value = city;
+      }
+      applyListingFilters();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
     function resetListingFilters() {
       state.userLocation = null;
       nearMeDeniedOnce = false;
@@ -2618,13 +3301,13 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         const image = new Image();
         const objectUrl = URL.createObjectURL(file);
         image.onload = () => {
-          const scale = Math.min(1, 1280 / Math.max(image.width, image.height));
+          const scale = Math.min(1, 800 / Math.max(image.width, image.height));
           const canvas = document.createElement('canvas');
           canvas.width = Math.round(image.width * scale);
           canvas.height = Math.round(image.height * scale);
           canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
           URL.revokeObjectURL(objectUrl);
-          resolve(canvas.toDataURL('image/jpeg', 0.78));
+          resolve(canvas.toDataURL('image/jpeg', 0.68));
         };
         image.onerror = () => {
           URL.revokeObjectURL(objectUrl);
@@ -2666,7 +3349,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
 
     // OPEN DETAILED PG MODAL
     function openPgDetailModal(id) {
-      const item = state.pgs.find(p => String(p.id) === String(id));
+      const item = findPgById(id);
       if (!item) {
         showAlert("Listing Unavailable", "This property is no longer available. Please refresh the listings and try again.");
         return;
@@ -2678,7 +3361,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       const detName = document.getElementById('det-name');
       if (detName) detName.innerText = item.title || 'PG Accommodation';
       const detLoc = document.getElementById('det-loc');
-      if (detLoc) detLoc.innerText = item.location || '';
+      if (detLoc) detLoc.innerHTML = `<i data-lucide="map-pin" style="width:14px;height:14px;flex-shrink:0;color:var(--primary);"></i><span>${escapeHtml(item.location || 'Tamil Nadu')}</span>`;
       const detRules = document.getElementById('det-rules');
       if (detRules) detRules.innerText = item.rules || 'Standard rules apply. Contact owner for custom inquiries.';
       const detAttrs = document.getElementById('det-attributes');
@@ -2687,27 +3370,56 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         detAttrs.innerHTML = `<span class="listing-tag" style="background:#ecfdf5; color:#0f766e; border-color:#99f6e4;">Preferred by: ${escapeHtml(getPreferredByLabel(item))}</span>` + specHtml;
       }
       const detReviews = document.getElementById('det-reviews');
-      if (detReviews) detReviews.innerHTML = `${getStarsGraphicHtml(item.rating || 5)} <p style="margin-top:4px;">"${escapeHtml(item.reviews || 'Well-maintained accommodation.')}"</p>`;
-      
+      if (detReviews) detReviews.innerHTML = `${getStarsGraphicHtml(item.rating || 5)} <p style="margin:6px 0 0 0;">"${escapeHtml(item.reviews || 'Well-maintained accommodation.')}"</p>`;
+
       const contact = getOwnerContact(item);
+      const safeEmail = contact.email || 'tnpghub@gmail.com';
       const detOwnerContact = document.getElementById('det-owner-contact');
       if (detOwnerContact) {
         detOwnerContact.innerHTML = `
-          <strong>${escapeHtml(contact.name || contact.email || 'Property Owner')}</strong>
-          ${contact.phone ? `<a href="tel:${escapeHtml(String(contact.phone).replace(/[^+\d]/g, ''))}"><i data-lucide="phone" style="width:14px; vertical-align:middle;"></i> ${escapeHtml(contact.phone)}</a>` : ''}
-          <a href="mailto:${escapeHtml(contact.email || 'DarkGenisisApex@gmail.com')}"><i data-lucide="mail" style="width:14px; vertical-align:middle;"></i> ${escapeHtml(contact.email || 'DarkGenisisApex@gmail.com')}</a>
-          ${contact.website ? `<a href="${escapeHtml(contact.website)}" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link" style="width:14px; vertical-align:middle;"></i> Visit website</a>` : ''}`;
+          <div class="detail-contact-item">
+            <span class="detail-contact-icon"><i data-lucide="user-check" style="width:16px;height:16px;"></i></span>
+            <div class="detail-contact-meta">
+              <small>Contact Person</small>
+              <span>${escapeHtml(contact.name || 'PG Property Owner')}</span>
+            </div>
+          </div>
+          <div class="detail-contact-item">
+            <span class="detail-contact-icon"><i data-lucide="phone" style="width:16px;height:16px;"></i></span>
+            <div class="detail-contact-meta">
+              <small>Phone Number</small>
+              ${contact.phone
+                ? `<a href="tel:${escapeHtml(String(contact.phone).replace(/[^+\d]/g, ''))}">${escapeHtml(contact.phone)}</a>`
+                : `<span style="color:var(--muted); font-weight:600;">Contact via email / booking</span>`}
+            </div>
+          </div>
+          <div class="detail-contact-item">
+            <span class="detail-contact-icon"><i data-lucide="mail" style="width:16px;height:16px;"></i></span>
+            <div class="detail-contact-meta">
+              <small>Owner Email</small>
+              <a href="mailto:${escapeHtml(safeEmail)}">${escapeHtml(safeEmail)}</a>
+            </div>
+          </div>
+          ${contact.website ? `
+            <div class="detail-contact-item">
+              <span class="detail-contact-icon"><i data-lucide="globe" style="width:16px;height:16px;"></i></span>
+              <div class="detail-contact-meta">
+                <small>Website</small>
+                <a href="${escapeHtml(contact.website)}" target="_blank" rel="noopener noreferrer">${escapeHtml(contact.website.replace(/^https?:\/\//i, ''))}</a>
+              </div>
+            </div>` : ''}`;
       }
 
-      let safeMapUrl = '';
-      if (item.mapUrl) {
-        try {
-          const mapUrl = new URL(item.mapUrl);
-          if (mapUrl.protocol === 'https:' && mapUrl.hostname === 'maps.google.com') safeMapUrl = mapUrl.toString();
-        } catch {}
-      }
+      const safeMapUrl = buildSafeGoogleMapsEmbedUrl(item.mapUrl || item.attributes?.mapUrl, item.location);
+      const detMapAddr = document.getElementById('det-map-address');
+      if (detMapAddr) detMapAddr.innerText = item.location || 'Tamil Nadu';
+      const detMapLink = document.getElementById('det-map-link');
+      if (detMapLink) detMapLink.href = buildGoogleMapsExternalUrl(item.location);
       const detMap = document.getElementById('det-map');
-      if (detMap) detMap.src = safeMapUrl;
+      if (detMap) {
+        detMap.classList.toggle('hidden', !safeMapUrl);
+        detMap.src = safeMapUrl;
+      }
 
       const roomBadge = document.getElementById('det-room-type-badge');
       if (roomBadge) roomBadge.innerText = item.roomType || 'Single Room';
@@ -2781,7 +3493,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       let item = state.selectedPg;
       if (!item) {
         const pendingId = sessionStorage.getItem('pghub_pending_booking');
-        if (pendingId) item = state.pgs.find(p => String(p.id) === String(pendingId));
+        if (pendingId) item = findPgById(pendingId);
         if (!item && state.pgs.length > 0) item = state.pgs[0];
         state.selectedPg = item;
       }
@@ -2832,7 +3544,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       let item = state.selectedPg;
       if (!item) {
         const pendingId = sessionStorage.getItem('pghub_pending_booking');
-        if (pendingId) item = state.pgs.find(p => String(p.id) === String(pendingId));
+        if (pendingId) item = findPgById(pendingId);
         if (!item && state.pgs.length > 0) item = state.pgs[0];
         state.selectedPg = item;
       }
@@ -2886,7 +3598,9 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       const rentAmount = discountAppliedPercent > 0 ? discountedPrice : (Number(basePrice) || 8000);
       const platformFee = 0; // Zero Brokerage & ₹0 Platform Fee
       const totalAmount = rentAmount + platformFee;
-      const ownerRecipient = String(item.ownerId || 'DarkGenisisApex@gmail.com').trim().toLowerCase();
+      const ownerRecipient = String(item.ownerId || 'tnpghub@gmail.com').trim().toLowerCase();
+      const contact = getOwnerContact(item);
+      const ownerRazorpayAccountId = String(contact?.razorpayAccountId || item.attributes?.ownerContact?.razorpayAccountId || '').trim();
       const booking = {
         id: `BK-${Date.now()}`,
         listingId: String(item.id),
@@ -2905,13 +3619,14 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         property: item.title,
         roomType: item.roomType || 'Single Room',
         ownerId: ownerRecipient,
+        ownerRazorpayAccountId,
         category: 'resident',
         bookingId: booking.id,
         baseAmount: booking.rentAmount,
         discountPercent: discountAppliedPercent,
         originalRentAmount: booking.originalRentAmount,
         platformFee: booking.platformFee,
-        feeLabel: 'No Brokerage · ₹0 Platform Fee',
+        feeLabel: 'No Brokerage · ₹0 Platform Fee · Direct Instant Payout via Razorpay',
         amount: booking.totalAmount,
         residentDetails: residentDetails,
         onSuccess: async (paymentMeta) => {
@@ -2925,7 +3640,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
             platformFee: booking.platformFee,
             discountPercent: discountAppliedPercent,
             ownerPayoutAmount: booking.rentAmount,
-            feeLabel: 'No Brokerage · ₹0 Platform Fee',
+            feeLabel: 'No Brokerage · ₹0 Platform Fee · Direct Instant Payout via Razorpay',
             amountPaid: totalPaid,
             bookingId: booking.id,
             paymentId: paymentId,
@@ -2934,7 +3649,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
             accountEmail: accountEmail,
             ownerId: ownerRecipient,
             status: 'confirmed',
-            payoutStatus: 'Room Fee -> Owner (Zero Brokerage · ₹0 Platform Fee)',
+            payoutStatus: 'Direct Instant Payout -> PG Owner via Razorpay (₹0 Platform Fee)',
             resident: { ...residentDetails, email: accountEmail }
           };
 
@@ -2946,6 +3661,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
           const ownerNotif = {
             id: Date.now(),
             recipient: ownerRecipient,
+            targetRole: 'owner',
             title: `🏠 New Online Room Booking: ${item.title}`,
             msg: `New resident ${residentDetails.name} (Phone: +91 ${residentDetails.phone}, Native: ${residentDetails.nativePlace}) booked a room online in "${item.title}" (${item.roomType || 'Single Room'}). Room Rent: ₹${booking.rentAmount.toLocaleString('en-IN')}${discountAppliedPercent > 0 ? ` (${discountAppliedPercent}% first-time discount applied)` : ''} (No Brokerage · ₹0 Platform Fee). Booking ID: ${booking.id}.`,
             date: todayStr,
@@ -2958,6 +3674,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
           const residentNotif = {
             id: Date.now() + 1,
             recipient: accountEmail,
+            targetRole: 'user',
             title: `🎉 Room Booking Confirmed: ${item.title}`,
             msg: `Your online booking for "${item.title}" (${item.roomType || 'Single Room'}) is confirmed (Room Rent: ₹${booking.rentAmount.toLocaleString('en-IN')} + ₹${booking.platformFee} Platform Fee, Total Paid: ₹${totalPaid.toLocaleString('en-IN')}). Download your PgHub Online Booking Proof (PDF) from Home to present to the PG Owner.`,
             date: todayStr,
@@ -3052,7 +3769,6 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       const invoiceNo = `PGHUB-BK-${new Date().getFullYear()}-${String(b.bookingId || Date.now()).replace(/\D/g, '').slice(-6) || String(Date.now()).slice(-6)}`;
       const issueDate = b.date || new Date().toISOString().split('T')[0];
       const roomRent = Number(b.rentAmount || pg.price) || 8000;
-      const paymentId = b.paymentId || `rzp_pay_${Date.now().toString().slice(-8)}`;
 
       // Calculate stay tenure (1 month initial tenure)
       const startDate = new Date();
@@ -3220,7 +3936,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       renderRightField("Location:", pg.location || 'Tamil Nadu');
       renderRightField("PG Owner:", contact.name || contact.email || 'Verified Owner', true);
       renderRightField("Owner Phone:", contact.phone || 'Not provided');
-      renderRightField("Owner Email:", contact.email || 'DarkGenisisApex@gmail.com');
+      renderRightField("Owner Email:", contact.email || 'tnpghub@gmail.com');
       renderRightField("Stay Tenure:", `${stayPeriod} (1 Mo)`);
       renderRightField("House Rules:", pg.rules || 'Standard house rules apply.');
 
@@ -3284,7 +4000,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       doc.text(`Rs. ${roomRent.toLocaleString('en-IN')}`, 192, tableTop + 34.5, { align: "right" });
 
       // -------------------------------------------------------------
-      // 5. PAYMENT SETTLEMENT & OWNER VERIFICATION AUDIT CARD
+      // 5. BOOKING CONFIRMATION & OWNER VERIFICATION SUMMARY CARD
       // -------------------------------------------------------------
       const auditTop = 196;
       doc.setFillColor(248, 250, 252);
@@ -3295,26 +4011,28 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8);
       doc.setTextColor(15, 23, 42);
-      doc.text("ONLINE PAYMENT & OWNER VERIFICATION LOG", 18, auditTop + 6.5);
+      doc.text("ONLINE BOOKING VERIFICATION SUMMARY", 18, auditTop + 6.5);
 
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
-      doc.text("Payment Gateway:", 18, auditTop + 13);
-      doc.setTextColor(15, 23, 42);
-      doc.text("Razorpay Standard Secured Gateway", 52, auditTop + 13);
-
-      doc.setTextColor(100, 116, 139);
-      doc.text("Payment / Txn ID:", 18, auditTop + 19.5);
-      doc.setTextColor(15, 23, 42);
+      doc.text("Booking Status:", 18, auditTop + 13);
+      doc.setTextColor(22, 101, 52);
       doc.setFont("helvetica", "bold");
-      doc.text(String(paymentId).slice(0, 36), 52, auditTop + 19.5);
+      doc.text("Confirmed Online Check-in Pass", 52, auditTop + 13);
 
       doc.setFont("helvetica", "normal");
       doc.setTextColor(100, 116, 139);
-      doc.text("Booking Order ID:", 18, auditTop + 26);
+      doc.text("Booking Reference:", 18, auditTop + 19.5);
       doc.setTextColor(15, 23, 42);
-      doc.text(String(b.bookingId || invoiceNo).slice(0, 36), 52, auditTop + 26);
+      doc.setFont("helvetica", "bold");
+      doc.text(String(b.bookingId || invoiceNo).slice(0, 36), 52, auditTop + 19.5);
+
+      doc.setFont("helvetica", "normal");
+      doc.setTextColor(100, 116, 139);
+      doc.text("Brokerage & Fee:", 18, auditTop + 26);
+      doc.setTextColor(15, 23, 42);
+      doc.text("No Brokerage  ·  Rs. 0 Platform Fee", 52, auditTop + 26);
 
       // Digital Seal Stamp (Right)
       doc.setFillColor(236, 253, 245);
@@ -3330,45 +4048,60 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       doc.text("Room Booking Confirmed", 165, auditTop + 23.2, { align: "center" });
 
       // -------------------------------------------------------------
-      // 6. OFFICIAL COMPANY FOOTER WITH DGA LOGO
+      // 6. OFFICIAL COMPANY FOOTER WITH DGA LOGO (CENTERED)
       // -------------------------------------------------------------
       doc.setFillColor(217, 119, 6);
-      doc.rect(0, 263, 210, 1, 'F');
+      doc.rect(0, 263, 210, 0.8, 'F');
       doc.setFillColor(241, 245, 249);
-      doc.rect(0, 264, 210, 33, 'F');
+      doc.rect(0, 263.8, 210, 33.2, 'F');
+
+      const footerBrandTitle = "Product of Dark Genesis Apex (DGA Tech)";
+      const footerTagline = "\"A powerful new beginning that rises to the highest level.\"";
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9.2);
+      const brandTitleWidth = doc.getTextWidth(footerBrandTitle);
+      doc.setFont("helvetica", "italic");
+      doc.setFontSize(7.4);
+      const taglineWidth = doc.getTextWidth(footerTagline);
+
+      const logoSize = 11.5;
+      const logoGap = 3.5;
+      const brandBlockWidth = logoSize + logoGap + Math.max(brandTitleWidth, taglineWidth);
+      const blockStartX = (210 - brandBlockWidth) / 2;
 
       doc.setFillColor(255, 255, 255);
       doc.setDrawColor(217, 119, 6);
-      doc.roundedRect(14, 268.5, 18, 18, 2, 2, 'FD');
+      doc.roundedRect(blockStartX, 267.5, logoSize, logoSize, 2, 2, 'FD');
       const footerLogoDrawn = embedPdfImageAsset(
         doc,
         ['.dga-tech-brand-banner img', 'img[src*="dga-logo"]', '.dga-header-badge img'],
-        14.6,
-        269.1,
-        16.8,
-        16.8
+        blockStartX + 0.5,
+        268.0,
+        logoSize - 1,
+        logoSize - 1
       );
 
-      const footerTextX = footerLogoDrawn ? 36 : 14;
+      const blockTextX = footerLogoDrawn ? blockStartX + logoSize + logoGap : 105;
+      const blockTextOpts = footerLogoDrawn ? undefined : { align: "center" };
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.8);
+      doc.setFontSize(9.2);
       doc.setTextColor(30, 27, 75);
-      doc.text("Product of Dark Genesis Apex (DGA Tech)", footerTextX, 273.5);
+      doc.text(footerBrandTitle, blockTextX, 272.2, blockTextOpts);
 
       doc.setFont("helvetica", "italic");
-      doc.setFontSize(7.2);
+      doc.setFontSize(7.4);
       doc.setTextColor(146, 64, 14);
-      doc.text("\"A powerful new beginning that rises to the highest level.\"", footerTextX, 278.5);
+      doc.text(footerTagline, blockTextX, 277.2, blockTextOpts);
 
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(6.8);
+      doc.setFontSize(7);
       doc.setTextColor(71, 85, 105);
-      doc.text("Support: DarkGenisisApex@gmail.com  ·  +91 9176287736  ·  Tamil Nadu, India", footerTextX, 284);
+      doc.text("Support: tnpghub@gmail.com  ·  +91 9176287736 / +91 8667063662  ·  Tamil Nadu, India", 105, 285.2, { align: "center" });
 
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(6.4);
+      doc.setFontSize(6.5);
       doc.setTextColor(100, 116, 139);
-      doc.text("Official PgHub online room booking proof for PG Owner & Resident verification.  ·  DarkGenisisApex@gmail.com", footerTextX, 289.5);
+      doc.text("Official PgHub online room booking proof for PG Owner & Resident verification.  ·  DarkGenisisApex@gmail.com", 105, 290.8, { align: "center" });
 
       // Download file
       doc.save(`${invoiceNo}_${String(pg.title || 'PG').replace(/\s+/g, '_')}.pdf`);
@@ -3496,9 +4229,20 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     window.setPgListingRating = setPgListingRating;
 
     function initPlanCards() {
-      const currentPlan = document.getElementById('listing-plan-select')?.value || 'month_3';
+      const currentPlan = document.getElementById('listing-plan-select')?.value || 'month_1';
       const currentFeat = document.getElementById('featuring-plan-select')?.value || '';
       const currentDisc = document.getElementById('add-discount')?.value || '0';
+      const offer = getFreeFeaturedOfferStatus();
+      const slotsBadge = document.getElementById('free-featured-slots-badge');
+      if (slotsBadge) {
+        slotsBadge.textContent = offer.eligible
+          ? `(${offer.remaining} of ${offer.limit} free featured slots left!)`
+          : '(All 20 free featured slots claimed)';
+      }
+      const defaultFeatTitle = document.getElementById('default-feat-card-title');
+      if (defaultFeatTitle) {
+        defaultFeatTitle.textContent = offer.eligible ? 'Free Featured (1st 20)' : 'No Feature';
+      }
       selectListingPlan(currentPlan);
       selectFeaturingPlan(currentFeat);
       selectDiscountOffer(currentDisc);
@@ -3514,15 +4258,22 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     }
 
     function updateListingTotal() {
-      const planPrices = { month_1: 9, month_3: 29, month_6: 59, month_12: 99 };
+      const planPrices = { month_1: 0, month_3: 0, month_6: 9, month_12: 99 };
       const featPrices = { '': 0, feat_1m: 49, feat_2m: 89, feat_3m: 129, feat_week: 49, feat_month: 49, feat_3month: 129 };
-      const planId = document.getElementById('listing-plan-select')?.value || 'month_3';
+      const planId = document.getElementById('listing-plan-select')?.value || 'month_1';
       const featId = document.getElementById('featuring-plan-select')?.value || '';
-      const total = (planPrices[planId] ?? 9) + (featPrices[featId] ?? 0);
+      const total = (planPrices[planId] ?? 0) + (featPrices[featId] ?? 0);
       const el = document.getElementById('listing-total-display');
-      if (el) el.innerText = '₹' + total.toLocaleString('en-IN');
+      if (el) {
+        el.innerText = total === 0 ? '₹0 (FREE)' : '₹' + total.toLocaleString('en-IN');
+        el.style.color = total === 0 ? '#047857' : 'var(--primary)';
+      }
       const btn = document.getElementById('owner-add-submit-btn');
-      if (btn) btn.innerHTML = `<i data-lucide="credit-card" style="width:18px;height:18px;display:inline-block;vertical-align:middle;margin-right:6px;"></i> Pay ₹${total.toLocaleString('en-IN')} (Launching Offer) &amp; Submit for Admin Review`;
+      if (btn) {
+        btn.innerHTML = total === 0
+          ? `<i data-lucide="sparkles" style="width:18px;height:18px;display:inline-block;vertical-align:middle;margin-right:6px;"></i> Submit Free Listing (Launch Price Offer) for Admin Review`
+          : `<i data-lucide="credit-card" style="width:18px;height:18px;display:inline-block;vertical-align:middle;margin-right:6px;"></i> Pay ₹${total.toLocaleString('en-IN')} (Launch Price Offer) &amp; Submit`;
+      }
       if (window.lucide && typeof window.lucide.createIcons === 'function') window.lucide.createIcons();
     }
 
@@ -3550,6 +4301,8 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       if (modalTitle) modalTitle.innerText = 'Submit Property for Review';
       const planSection = document.getElementById('owner-add-plan-section');
       if (planSection) planSection.classList.remove('hidden');
+      const freeEditBanner = document.getElementById('owner-free-edit-banner');
+      if (freeEditBanner) freeEditBanner.classList.add('hidden');
       const submitBtn = document.getElementById('owner-add-submit-btn');
       if (submitBtn) {
         submitBtn.innerHTML = '<i data-lucide="credit-card" style="width: 18px; height: 18px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i> Proceed to Payment &amp; Submit for Admin Review';
@@ -3586,6 +4339,8 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       if (modalTitle) modalTitle.innerText = 'Submit Property for Review';
       const planSection = document.getElementById('owner-add-plan-section');
       if (planSection) planSection.classList.remove('hidden');
+      const freeEditBanner = document.getElementById('owner-free-edit-banner');
+      if (freeEditBanner) freeEditBanner.classList.add('hidden');
       const submitBtn = document.getElementById('owner-add-submit-btn');
       if (submitBtn) {
         submitBtn.innerHTML = '<i data-lucide="credit-card" style="width: 18px; height: 18px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i> Proceed to Payment &amp; Submit for Admin Review';
@@ -3603,8 +4358,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         showAlert('Owner Login Required', 'Please log in as a PG owner to edit your listing details.');
         return;
       }
-      const listing = (state.ownerListings || []).find(l => String(l.id) === String(pgId)) ||
-                      state.pgs.find(l => String(l.id) === String(pgId));
+      const listing = findPgById(pgId, state.ownerListings);
       if (!listing) {
         showAlert('Listing Not Found', 'Could not locate listing details to edit.');
         return;
@@ -3679,10 +4433,20 @@ import { supabase, supabaseConfigured } from "./supabase.js";
 
       toggleOwnerOtherFields();
 
-      const roomFeatures = attr.roomFeatures || [];
-      document.querySelectorAll('input[name="room-feature"]').forEach(cb => {
-        cb.checked = roomFeatures.includes(cb.value);
+      const roomFeatures = Array.isArray(attr.roomFeatures) ? attr.roomFeatures : [];
+      const roomFeatureCbs = Array.from(document.querySelectorAll('input[name="room-feature"]'));
+      const facilText = (listing.facilities || attr.facilities || []).join(' ').toLowerCase();
+      let anyFeatureChecked = false;
+      roomFeatureCbs.forEach(cb => {
+        const matched = roomFeatures.length > 0
+          ? roomFeatures.includes(cb.value)
+          : (facilText && facilText.includes(String(cb.value || '').toLowerCase().split(' ')[0]));
+        cb.checked = Boolean(matched);
+        if (cb.checked) anyFeatureChecked = true;
       });
+      if (!anyFeatureChecked && roomFeatureCbs.length > 0) {
+        roomFeatureCbs[0].checked = true;
+      }
       const customFeatures = roomFeatures.filter(f => !Array.from(document.querySelectorAll('input[name="room-feature"]')).some(cb => cb.value === f));
       if (customFeatures.length > 0) {
         const otherCb = document.querySelector('input[name="room-feature"][value="Other"]');
@@ -3726,12 +4490,14 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       }
 
       const modalTitle = document.getElementById('owner-add-modal-title');
-      if (modalTitle) modalTitle.innerText = 'Edit Property Details';
+      if (modalTitle) modalTitle.innerText = 'Edit Property Details (Free of Cost)';
       const planSection = document.getElementById('owner-add-plan-section');
       if (planSection) planSection.classList.add('hidden');
+      const freeEditBanner = document.getElementById('owner-free-edit-banner');
+      if (freeEditBanner) freeEditBanner.classList.remove('hidden');
       const submitBtn = document.getElementById('owner-add-submit-btn');
       if (submitBtn) {
-        submitBtn.innerHTML = '<i data-lucide="check-circle" style="width: 18px; height: 18px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i> Save Changes &amp; Submit for Admin Review';
+        submitBtn.innerHTML = '<i data-lucide="check-circle" style="width: 18px; height: 18px; display: inline-block; vertical-align: middle; margin-right: 6px;"></i> Save Changes (Free of Cost) &amp; Submit for Admin Approval';
       }
 
       openModal('modal-owner-add-pg');
@@ -3830,25 +4596,39 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       const selectedFeaturingId = document.getElementById('featuring-plan-select')?.value || '';
       const plan = LISTING_PLANS.find(p => p.id === selectedPlanId) || LISTING_PLANS[0];
       const featurePlan = FEATURING_PLANS.find(p => p.id === selectedFeaturingId) || null;
+      const freeFeaturedOffer = getFreeFeaturedOfferStatus();
+      const autoFreeFeatured = !featurePlan && freeFeaturedOffer.eligible;
       const totalAmount = plan.price + (featurePlan ? featurePlan.price : 0);
 
       newPgData.listingPlan = selectedPlanId;
       newPgData.listingPlanLabel = plan.label;
-      newPgData.isFeatured = Boolean(featurePlan);
-      newPgData.featureDuration = featurePlan ? featurePlan.label : 'None';
+      newPgData.isFeatured = Boolean(featurePlan) || autoFreeFeatured;
+      newPgData.featureDuration = featurePlan
+        ? featurePlan.label
+        : (autoFreeFeatured ? 'Christmas & Launch Offer (Free Featured — First 20)' : 'None');
+      if (newPgData.attributes) {
+        newPgData.attributes.isFeatured = newPgData.isFeatured;
+        newPgData.attributes.featureDuration = newPgData.featureDuration;
+      }
       newPgData.listingDurationMonths = plan.months || 1;
       newPgData.totalPaid = totalAmount;
-      newPgData.listingFeeLabel = `₹${totalAmount.toLocaleString('en-IN')} Paid (Launching Offer)`;
+      newPgData.listingFeeLabel = totalAmount === 0
+        ? '₹0 Free (Launch Price Offer)'
+        : `₹${totalAmount.toLocaleString('en-IN')} Paid (Launch Price Offer)`;
       newPgData.listingFeePaise = totalAmount * 100;
 
       closeModal('modal-owner-add-pg');
+      if (totalAmount <= 0) {
+        await finalizeOwnerListingRegistration(newPgData);
+        return;
+      }
       openPaymentGateway({
         amount: totalAmount,
         baseAmount: plan.price,
         addonAmount: featurePlan ? featurePlan.price : 0,
         category: 'owner',
         property: newPgData.title,
-        purpose: `PG Listing (${plan.label})${featurePlan ? ' + ' + featurePlan.label : ''} - ${newPgData.title}`,
+        purpose: `PG Listing (${plan.label})${featurePlan ? ' + ' + featurePlan.label : (autoFreeFeatured ? ' + Free Featured (First 20)' : '')} - ${newPgData.title}`,
         bookingId: null,
         onSuccess: async () => {
           await finalizeOwnerListingRegistration(newPgData);
@@ -3857,13 +4637,96 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     }
 
     async function finalizeOwnerListingRegistration(newPgData) {
-      let createdListing = null;
-      const feeLabel = newPgData.listingFeeLabel || '₹9 Paid (Launching Offer)';
-      const feePaise = Number(newPgData.listingFeePaise) || 900;
+      listingMutationEpoch += 1;
+      const feeLabel = newPgData.listingFeeLabel || '₹0 Free (Launch Price Offer)';
+      const feePaise = newPgData.listingFeePaise != null ? Math.max(0, Number(newPgData.listingFeePaise)) : 0;
       const ownerEmail = getAccountIdentity(state.currentUser);
       newPgData.ownerId = ownerEmail;
+      const nowIso = new Date().toISOString();
+      const todayStr = nowIso.split('T')[0];
+      const optimisticId = `pg-owner-${Date.now()}`;
 
-      // Primary server-side Supabase sync so Owner listings persist even with local or email sessions
+      let createdListing = {
+        id: optimisticId,
+        title: newPgData.title,
+        location: newPgData.location,
+        price: Number(newPgData.price || 5000),
+        discountPercent: Number(newPgData.discountPercent || 0),
+        rating: newPgData.rating || newPgData.attributes?.rating || 5,
+        reviews: newPgData.attributes?.reviews || '',
+        roomType: newPgData.roomType,
+        roomTypes: newPgData.roomTypes || [newPgData.roomType],
+        rules: newPgData.rules,
+        facilities: newPgData.attributes?.facilities || [],
+        images: newPgData.images,
+        imgs: newPgData.images,
+        ownerId: ownerEmail || 'tnpghub@gmail.com',
+        ownerContact: newPgData.attributes?.ownerContact || {},
+        attributes: {
+          ...(newPgData.attributes || {}),
+          clientTempId: optimisticId,
+          images: newPgData.images,
+          isEditedListing: false
+        },
+        listingDurationMonths: newPgData.listingDurationMonths || 1,
+        listingPlan: newPgData.listingPlan || 'month_1',
+        listingPlanLabel: newPgData.listingPlanLabel || '1 Month (Launch Offer)',
+        featureDuration: newPgData.featureDuration || 'None',
+        isFeatured: Boolean(newPgData.isFeatured),
+        isEditedListing: false,
+        pendingLocalSync: true,
+        status: 'pending_review',
+        visibleOnPortal: false,
+        listingFee: feeLabel,
+        createdAt: nowIso
+      };
+
+      // Optimistically save + notify Owner & Admin immediately so UI responds cleanly right away
+      savePendingEditRecord(createdListing, { isEdit: false });
+      state.pgs = [createdListing, ...(state.pgs || []).filter(item => String(item.id) !== optimisticId)];
+      state.ownerListings = [createdListing, ...(state.ownerListings || []).filter(item => String(item.id) !== optimisticId)];
+
+      const ownerSubmitNotif = {
+        id: Date.now(),
+        notifKey: `notif_own_pg_${optimisticId}`,
+        recipient: ownerEmail,
+        targetRole: 'owner',
+        title: `🏢 Listing Submitted for Review: ${newPgData.title}`,
+        msg: `Your property "${newPgData.title}" (${newPgData.roomType}, ₹${Number(newPgData.price || 0).toLocaleString('en-IN')}/mo) has been saved to your account and sent for Admin review.`,
+        date: todayStr,
+        isWarning: false,
+        read: false
+      };
+      const adminSubmitNotif = {
+        id: Date.now() + 1,
+        notifKey: `notif_adm_pg_${optimisticId}`,
+        recipient: 'darkgenisisapex@gmail.com',
+        targetRole: 'admin',
+        title: `🏢 New PG Listing Pending Review: ${newPgData.title}`,
+        msg: `Owner ${ownerEmail} submitted "${newPgData.title}" (${newPgData.roomType}, ${newPgData.location}) at ₹${Number(newPgData.price || 0).toLocaleString('en-IN')}/mo. Review & approve in Admin → Owner Applications.`,
+        date: todayStr,
+        isWarning: false,
+        read: false
+      };
+      state.notifications.unshift(ownerSubmitNotif);
+      state.notifications.unshift(adminSubmitNotif);
+
+      saveState();
+      updateNotificationsUI();
+      renderOwnerDashboard();
+      renderAdminPgs();
+      void loadAdminOwnerApplications();
+
+      document.getElementById('add-pg-form')?.reset();
+      toggleOwnerOtherFields();
+      const thumbContainer = document.getElementById('upload-thumb-container');
+      if (thumbContainer) thumbContainer.innerHTML = '';
+      const planLabel = newPgData.listingPlanLabel || '1 Month';
+      const featLabel = newPgData.featureDuration && newPgData.featureDuration !== 'None' ? ` + ${newPgData.featureDuration}` : '';
+      // Show acknowledgement immediately (<10ms) instead of making the owner wait on network/SMTP latency
+      showAlert('Listing Submitted for Review!', `Your PG listing "${newPgData.title}" has been submitted successfully (${planLabel}${featLabel} · ${feeLabel}). It stays saved under your Owner account and is now pending Admin approval before appearing on the Users page.`);
+
+      // Persist to backend database & sync ID cleanly when complete
       const syncRes = await syncDb('save_listing', {
         listing: {
           ...newPgData,
@@ -3873,158 +4736,225 @@ import { supabase, supabaseConfigured } from "./supabase.js";
           facilities: newPgData.attributes?.facilities || [],
           reviews: newPgData.attributes?.reviews || '',
           rating: newPgData.attributes?.rating || 5,
+          attributes: {
+            ...(newPgData.attributes || {}),
+            clientTempId: optimisticId
+          },
           listingFee: feeLabel,
           listingFeePaise: feePaise,
           visibleOnPortal: false,
-          status: 'pending_review'
+          status: 'pending_review',
+          isEdit: false
         },
         ownerEmail,
         ownerUuid: state.supabaseSession?.user?.id || null
       });
-      if (syncRes?.ok && syncRes.listing) {
-        createdListing = mapSupabaseListing(syncRes.listing);
-        createdListing.listingFee = feeLabel;
-        createdListing.status = 'pending_review';
-        createdListing.visibleOnPortal = false;
-      }
 
-      // Direct Supabase client fallback if server function unavailable
-      if (!createdListing && isSupabaseConfigured() && state.supabaseSession?.user?.id) {
+      if (syncRes?.ok && syncRes.listing) {
+        const dbMapped = mapSupabaseListing(syncRes.listing);
+        dbMapped.listingFee = feeLabel;
+        dbMapped.status = 'pending_review';
+        dbMapped.visibleOnPortal = false;
+        dbMapped.isEditedListing = false;
+        dbMapped.pendingLocalSync = false;
+        if (!dbMapped.attributes || typeof dbMapped.attributes !== 'object') dbMapped.attributes = {};
+        if (!dbMapped.attributes.clientTempId) dbMapped.attributes.clientTempId = optimisticId;
+        clearPendingEditRecord(optimisticId, createdListing);
+        clearPendingEditRecord(dbMapped.id, dbMapped);
+        state.pgs = [dbMapped, ...(state.pgs || []).filter(item => String(item.id) !== optimisticId && String(item.id) !== String(dbMapped.id))];
+        syncOwnerListingsCache(dbMapped, optimisticId);
+        createdListing = dbMapped;
+        saveState();
+        renderOwnerDashboard();
+        renderAdminPgs();
+        void loadAdminOwnerApplications();
+      } else if (isSupabaseConfigured() && state.supabaseSession?.user?.id) {
+        let directSavedOk = false;
         try {
+          const uiGender = String(newPgData.attributes?.gender || 'Co-Living');
+          const dbGender = /girl|women|ladies/i.test(uiGender) ? 'Girls' : 'Boys';
+          const uiFood = String(newPgData.attributes?.food || 'Included');
+          const dbFood = /not\s*included|no\s*food|none/i.test(uiFood) ? 'Not Included' : 'Included';
+          const localityText = String((newPgData.location || 'Chennai').split(',')[0] || 'Chennai').trim() || 'Chennai';
+          const fallbackUid = state.supabaseSession.user.id;
+          const cleanPhone = String(newPgData.attributes?.ownerContact?.phone || '').trim() || null;
+          await supabaseClient.from('owners').upsert({
+            id: fallbackUid,
+            profile_id: fallbackUid,
+            email: ownerEmail,
+            name: newPgData.attributes?.ownerContact?.name || ownerEmail.split('@')[0],
+            phone: cleanPhone,
+            status: 'active'
+          }, { onConflict: 'id' });
           const { data: dbListing, error: dbError } = await supabaseClient
             .from('listings')
             .insert({
-              owner_id: state.supabaseSession.user.id,
+              owner_id: fallbackUid,
+              pg_owner_id: fallbackUid,
               owner_email: ownerEmail,
+              owner_contact: newPgData.attributes?.ownerContact || {},
+              name: newPgData.title,
               title: newPgData.title,
+              locality: localityText,
+              address: newPgData.location,
               location: newPgData.location,
+              gender: dbGender,
+              food: dbFood,
+              description: newPgData.attributes?.reviews || newPgData.title,
+              lat: 13.0827,
+              lng: 80.2707,
+              plan_type: 'year',
+              plan_amount: Math.max(1, Math.round(feePaise / 100)),
+              listing_plan: newPgData.listingPlan || 'month_1',
+              listing_duration_months: Number(newPgData.listingDurationMonths || 1),
+              feature_duration: newPgData.featureDuration || 'None',
+              featured: Boolean(newPgData.isFeatured),
+              is_featured: Boolean(newPgData.isFeatured),
+              discount_percent: Number(newPgData.discountPercent || 0),
+              rating: Number(newPgData.rating || newPgData.attributes?.rating || 5),
               room_type: newPgData.roomType,
               price: newPgData.price,
               rules: newPgData.rules,
               attributes: newPgData.attributes,
               status: 'pending_review',
+              visible_on_portal: false,
               listing_fee_paise: feePaise,
-              paid_at: new Date().toISOString()
+              listing_fee_label: feeLabel,
+              paid_at: nowIso
             })
             .select()
             .single();
 
           if (!dbError && dbListing) {
-            createdListing = {
-              id: dbListing.id,
-              title: dbListing.title,
-              location: dbListing.location,
-              price: Number(dbListing.price),
-              roomType: dbListing.room_type,
-              rules: dbListing.rules,
-              images: newPgData.images,
-              imgs: newPgData.images,
-              ownerId: ownerEmail,
-              attributes: dbListing.attributes,
-              listingDurationMonths: newPgData.listingDurationMonths || 1,
-              listingPlan: newPgData.listingPlan || 'month_1',
-              featureDuration: newPgData.featureDuration || 'None',
-              status: 'pending_review',
-              visibleOnPortal: false,
-              listingFee: feeLabel,
-              createdAt: dbListing.created_at
-            };
+            directSavedOk = true;
+            const directMapped = mapSupabaseListing(dbListing);
+            directMapped.pendingLocalSync = false;
+            directMapped.isEditedListing = false;
+            clearPendingEditRecord(optimisticId, createdListing);
+            clearPendingEditRecord(directMapped.id, directMapped);
+            state.pgs = [directMapped, ...(state.pgs || []).filter(item => String(item.id) !== optimisticId && String(item.id) !== String(directMapped.id))];
+            syncOwnerListingsCache(directMapped, optimisticId);
+            saveState();
+            renderOwnerDashboard();
+            renderAdminPgs();
+            void loadAdminOwnerApplications();
           }
         } catch (sbErr) {
           console.warn('Direct Supabase listing insert skipped:', sbErr);
         }
+        if (!directSavedOk) {
+          console.warn('Listing cloud sync did not finish; kept pendingLocalSync for retry.');
+          showAlert('Cloud Sync Pending', `Your PG listing "${newPgData.title}" is saved on this browser, but syncing to the cloud database did not complete. Please make sure you are signed in and try saving again so Admin sees it across devices.`);
+        }
+      } else if (!syncRes?.ok) {
+        console.warn('Listing cloud sync did not complete (no active Supabase session or server returned error).');
+        showAlert('Cloud Sync Pending', `Your PG listing "${newPgData.title}" is saved on this browser, but syncing to the cloud Admin review queue did not complete. Please sign in again and edit/save your listing so Admin sees it across devices.`);
       }
-
-      if (!createdListing) {
-        createdListing = {
-          id: `pg-owner-${Date.now()}`,
-          title: newPgData.title,
-          location: newPgData.location,
-          price: newPgData.price,
-          roomType: newPgData.roomType,
-          rules: newPgData.rules,
-          images: newPgData.images,
-          imgs: newPgData.images,
-          ownerId: ownerEmail || 'DarkGenisisApex@gmail.com',
-          attributes: newPgData.attributes,
-          listingDurationMonths: newPgData.listingDurationMonths || 1,
-          listingPlan: newPgData.listingPlan || 'month_1',
-          featureDuration: newPgData.featureDuration || 'None',
-          isFeatured: Boolean(newPgData.isFeatured),
-          status: 'pending_review',
-          visibleOnPortal: false,
-          listingFee: feeLabel,
-          createdAt: new Date().toISOString()
-        };
-      } else {
-        createdListing.listingFee = feeLabel;
-        createdListing.status = 'pending_review';
-        createdListing.visibleOnPortal = false;
-      }
- 
-      state.pgs = [...state.pgs.filter(item => item.id !== createdListing.id), createdListing];
-      state.ownerListings = [...(state.ownerListings || []).filter(item => item.id !== createdListing.id), createdListing];
-      saveState();
-      renderOwnerDashboard();
-
-      document.getElementById('add-pg-form')?.reset();
-      toggleOwnerOtherFields();
-      const thumbContainer = document.getElementById('upload-thumb-container');
-      if (thumbContainer) thumbContainer.innerHTML = '';
-      const planLabel = newPgData.listingPlanLabel || '1 Month';
-      const featLabel = newPgData.featureDuration && newPgData.featureDuration !== 'None' ? ` + ${newPgData.featureDuration}` : '';
-      showAlert('Listing Submitted for Review!', `Your PG listing "${newPgData.title}" has been submitted successfully (${planLabel}${featLabel} · ${feeLabel}). It is now pending Admin review and will go live on the resident portal once approved.`);
     }
 
     // FREE PG LISTING UPDATE HANDLER (NO PAYMENT REQUIRED)
     async function finalizeOwnerListingUpdate(editId, updatedPgData) {
+      listingMutationEpoch += 1;
       const ownerEmail = getAccountIdentity(state.currentUser);
-      const existing = (state.ownerListings || []).find(l => String(l.id) === String(editId)) ||
-                       state.pgs.find(l => String(l.id) === String(editId)) || {};
+      const existing = findPgById(editId, state.ownerListings) || {};
+      const editedAt = new Date().toISOString();
 
       const mergedAttributes = {
         ...(existing.attributes || {}),
         ...(updatedPgData.attributes || {}),
         images: updatedPgData.images,
-        ownerContact: updatedPgData.attributes?.ownerContact || existing.attributes?.ownerContact || {}
+        ownerContact: updatedPgData.attributes?.ownerContact || existing.attributes?.ownerContact || {},
+        isEditedListing: true,
+        lastEditedAt: editedAt,
+        editFeeLabel: 'Free of Cost (₹0)',
+        ...(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(editId)) ? { originalListingId: String(editId) } : {})
       };
 
       const payload = {
         ...existing,
         ...updatedPgData,
         id: editId,
-        ownerId: ownerEmail,
+        ownerId: existing.ownerId || ownerEmail,
         imgs: updatedPgData.images,
         images: updatedPgData.images,
         attributes: mergedAttributes,
+        isEditedListing: true,
+        lastEditedAt: editedAt,
         status: 'pending_review',
         visibleOnPortal: false,
         isEdit: true
       };
 
-      const syncRes = await syncDb('save_listing', {
-        listing: payload,
-        ownerEmail,
-        ownerUuid: state.supabaseSession?.user?.id || null
-      });
+      let savedListing = {
+        ...payload,
+        status: 'pending_review',
+        visibleOnPortal: false,
+        isEditedListing: true,
+        pendingLocalSync: true,
+        lastEditedAt: editedAt
+      };
 
-      let savedListing = null;
-      if (syncRes?.ok && syncRes.listing) {
-        savedListing = mapSupabaseListing(syncRes.listing);
-        savedListing.status = 'pending_review';
-        savedListing.visibleOnPortal = false;
-      } else {
-        savedListing = {
-          ...payload,
-          status: 'pending_review',
-          visibleOnPortal: false
-        };
-      }
+      savePendingEditRecord(savedListing, { isEdit: true });
 
-      state.pgs = state.pgs.map(item => String(item.id) === String(editId) ? { ...item, ...savedListing } : item);
-      state.ownerListings = (state.ownerListings || []).map(item => String(item.id) === String(editId) ? { ...item, ...savedListing } : item);
+      const prevTitleKey = String(existing.title || '').trim().toLowerCase();
+      const replaceEditedEntry = (list, nextItem) => {
+        const arr = Array.isArray(list) ? list : [];
+        let found = false;
+        const mapped = arr.map(item => {
+          const idMatch = String(item.id) === String(editId) || String(item.id) === String(nextItem.id);
+          const origMatch = String(item.attributes?.originalListingId || '') !== '' && String(item.attributes?.originalListingId || '') === String(editId);
+          const titleMatch = prevTitleKey && String(item.title || '').trim().toLowerCase() === prevTitleKey && String(item.ownerId || '').toLowerCase() === String(payload.ownerId || '').toLowerCase();
+          if (idMatch || origMatch || titleMatch) {
+            found = true;
+            return {
+              ...item,
+              ...nextItem,
+              status: 'pending_review',
+              visibleOnPortal: false,
+              isEditedListing: true,
+              lastEditedAt: editedAt
+            };
+          }
+          return item;
+        });
+        return found ? mapped : [nextItem, ...mapped];
+      };
+
+      state.pgs = mergeListingsWithPendingEdits(replaceEditedEntry(state.pgs, savedListing));
+      state.ownerListings = mergeListingsWithPendingEdits(replaceEditedEntry(state.ownerListings, savedListing));
+
+      const todayStr = editedAt.split('T')[0];
+      const ownerEditNotif = {
+        id: Date.now(),
+        notifKey: `notif_own_edit_${savedListing.id}_${Date.now()}`,
+        recipient: payload.ownerId,
+        targetRole: 'owner',
+        title: `📝 Free Edit Submitted: ${updatedPgData.title}`,
+        msg: `Your Free of Cost (₹0) changes for "${updatedPgData.title}" have been submitted for Admin review.`,
+        date: todayStr,
+        isWarning: false,
+        read: false
+      };
+      const editAdminNotif = {
+        id: Date.now() + 1,
+        notifKey: `notif_adm_pg_edit_${savedListing.id}_${Date.now()}`,
+        recipient: 'darkgenisisapex@gmail.com',
+        targetRole: 'admin',
+        title: `📝 Free Edit Pending Review: ${updatedPgData.title}`,
+        msg: `Owner ${payload.ownerId} edited details for "${updatedPgData.title}" Free of Cost (₹0). Open Admin → Owner Applications / Property Review to approve and reflect on the Users page.`,
+        date: todayStr,
+        isWarning: false,
+        read: false
+      };
+      state.notifications.unshift(ownerEditNotif);
+      state.notifications.unshift(editAdminNotif);
+
       saveState();
       renderOwnerDashboard();
+      renderAdminPgs();
+      void loadAdminOwnerApplications();
+      renderUserPortal();
+      updateNotificationsUI();
 
       document.getElementById('add-pg-form')?.reset();
       const editIdEl = document.getElementById('add-listing-edit-id');
@@ -4033,10 +4963,34 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       const thumbContainer = document.getElementById('upload-thumb-container');
       if (thumbContainer) thumbContainer.innerHTML = '';
 
+      // Show instant acknowledgement (<10ms) before waiting on network sync
       showAlert(
-        'Listing Changes Submitted for Review!',
-        `Your updates for "${updatedPgData.title}" have been saved without any additional fee. The changes are now pending Admin review and will go live on the portal once approved.`
+        'Listing Changes Saved Free of Cost (₹0)!',
+        `Your updates for "${updatedPgData.title}" were saved Free of Cost (₹0). They now appear under Admin → Owner Applications & Property Review for approval before going live on the Users page.`
       );
+
+      const syncRes = await syncDb('save_listing', {
+        listing: payload,
+        ownerEmail: payload.ownerId,
+        ownerUuid: state.supabaseSession?.user?.id || null
+      });
+
+      if (syncRes?.ok && syncRes.listing) {
+        const dbSaved = mapSupabaseListing(syncRes.listing);
+        dbSaved.status = 'pending_review';
+        dbSaved.visibleOnPortal = false;
+        dbSaved.isEditedListing = true;
+        dbSaved.pendingLocalSync = false;
+        dbSaved.lastEditedAt = editedAt;
+        clearPendingEditRecord(savedListing.id, savedListing);
+        clearPendingEditRecord(dbSaved.id, dbSaved);
+        state.pgs = mergeListingsWithPendingEdits(replaceEditedEntry(state.pgs, dbSaved));
+        state.ownerListings = mergeListingsWithPendingEdits(replaceEditedEntry(state.ownerListings, dbSaved));
+        saveState();
+        renderOwnerDashboard();
+        renderAdminPgs();
+        void loadAdminOwnerApplications();
+      }
     }
 
     // OWNER DASHBOARD RENDERER
@@ -4053,19 +5007,50 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       };
 
       const candidateListings = [
-        ...(Array.isArray(state.ownerListings) ? state.ownerListings : []),
-        ...(Array.isArray(state.pgs) ? state.pgs : [])
+        ...(Array.isArray(state.pgs) ? state.pgs : []),
+        ...(Array.isArray(state.ownerListings) ? state.ownerListings : [])
       ];
 
       const seenIds = new Set();
+      const seenOrigIds = new Set();
       const ownerProperties = [];
       for (const item of candidateListings) {
-        if (!item || !seenIds.has(String(item.id)) && isOwnedByCurrent(item)) {
-          seenIds.add(String(item.id));
-          ownerProperties.push(item);
+        if (!item || !isOwnedByCurrent(item)) continue;
+        const idStr = String(item.id || '');
+        const origStr = String(item.attributes?.originalListingId || '');
+        if ((idStr && seenIds.has(idStr)) || (origStr && seenIds.has(origStr)) || (idStr && seenOrigIds.has(idStr))) {
+          continue;
         }
+        if (idStr) seenIds.add(idStr);
+        if (origStr) seenOrigIds.add(origStr);
+        ownerProperties.push(item);
       }
       return ownerProperties;
+    }
+
+    function syncOwnerListingsCache(updatedItem, oldId = null) {
+      if (!updatedItem || !Array.isArray(state.ownerListings)) return;
+      const newIdStr = String(updatedItem.id || '');
+      const oldIdStr = oldId ? String(oldId) : newIdStr;
+      const origIdStr = String(updatedItem.attributes?.originalListingId || '');
+      let matched = false;
+      state.ownerListings = state.ownerListings.map(entry => {
+        if (!entry) return entry;
+        const entryIdStr = String(entry.id || '');
+        const entryOrigStr = String(entry.attributes?.originalListingId || '');
+        if (
+          entryIdStr === newIdStr ||
+          entryIdStr === oldIdStr ||
+          (origIdStr && (entryIdStr === origIdStr || entryOrigStr === origIdStr))
+        ) {
+          matched = true;
+          return { ...entry, ...updatedItem };
+        }
+        return entry;
+      });
+      if (!matched && updatedItem.ownerId) {
+        state.ownerListings.unshift(updatedItem);
+      }
     }
 
     function renderOwnerDashboard() {
@@ -4130,7 +5115,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
               </td>
               <td>
                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                  <button class="btn btn-outline btn-sm" onclick="openOwnerEditPgModal('${safeId}')"><i data-lucide="edit-2" style="width:12px; height:12px;"></i> Edit</button>
+                  <button class="btn btn-outline btn-sm" onclick="openOwnerEditPgModal('${safeId}')"><i data-lucide="edit-2" style="width:12px; height:12px;"></i> Edit (Free)</button>
                   <button class="btn btn-outline btn-sm" onclick="openPgDetailModal('${safeId}')">View</button>
                   <button class="btn btn-primary btn-sm" onclick="openRenewListingModal('${safeId}')"><i data-lucide="refresh-cw" style="width:12px; height:12px;"></i> Renew</button>
                   <button class="btn btn-accent btn-sm" onclick="openFeatureListingModal('${safeId}')"><i data-lucide="zap" style="width:12px; height:12px;"></i> Feature On</button>
@@ -4161,9 +5146,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     }
 
     function openRenewListingModal(pgId) {
-      const ownerProperties = getOwnerPropertiesList();
-      const target = ownerProperties.find(p => String(p.id) === String(pgId))
-        || state.pgs.find(p => String(p.id) === String(pgId));
+      const target = findPgById(pgId, getOwnerPropertiesList());
       if (!target) {
         showAlert('Property Not Found', 'Unable to load listing details for renewal.');
         return;
@@ -4229,8 +5212,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       const totalEl = document.getElementById('renew-total-display');
       if (totalEl) totalEl.innerText = `₹${total.toLocaleString('en-IN')}`;
 
-      const target = getOwnerPropertiesList().find(p => String(p.id) === String(pgId))
-        || state.pgs.find(p => String(p.id) === String(pgId));
+      const target = findPgById(pgId, getOwnerPropertiesList());
       const previewEl = document.getElementById('renew-new-expiry-preview');
       if (previewEl) {
         let baseDate = new Date();
@@ -4246,8 +5228,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
 
     function submitOwnerRenewalPayment() {
       const pgId = document.getElementById('renew-pg-id')?.value;
-      const target = getOwnerPropertiesList().find(p => String(p.id) === String(pgId))
-        || state.pgs.find(p => String(p.id) === String(pgId));
+      const target = findPgById(pgId, getOwnerPropertiesList());
       if (!target) {
         showAlert('Listing Not Found', 'Please select a valid listing to renew.');
         return;
@@ -4266,20 +5247,11 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       const nextExpiresAt = newEndDate.toISOString();
       const renewedAt = new Date().toISOString();
       const ownerEmail = getAccountIdentity(state.currentUser);
-      const feeLabel = `₹${totalAmount} Renewed (Launch Offer)`;
+      const feeLabel = totalAmount === 0 ? '₹0 Free (Launch Price Offer)' : `₹${totalAmount} Renewed (Launch Price Offer)`;
 
       closeModal('modal-renew-listing');
 
-      openPaymentGateway({
-        amount: totalAmount,
-        baseAmount: plan.price,
-        addonAmount: feat ? feat.price : 0,
-        category: 'owner',
-        ownerId: ownerEmail,
-        property: target.title,
-        purpose: `Listing Renewal (${plan.label})${feat ? ' + ' + feat.label : ''} - ${target.title}`,
-        bookingId: `REN-${Date.now()}`,
-        onSuccess: async (paymentMeta) => {
+      const completeRenewal = async (paymentMeta) => {
           const updatedAttrs = {
             ...(target.attributes || {}),
             listingPlanLabel: plan.label,
@@ -4315,6 +5287,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
           const renewNotif = {
             id: Date.now(),
             recipient: ownerEmail,
+            targetRole: 'owner',
             title: `🔄 Listing Plan Renewed: ${target.title}`,
             msg: `Your listing "${target.title}" has been renewed with "${plan.label}"${feat ? ` + ${feat.label}` : ''}. New valid-until date: ${newEndDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}.`,
             date: new Date().toISOString().split('T')[0],
@@ -4348,14 +5321,28 @@ import { supabase, supabaseConfigured } from "./supabase.js";
             'Listing Plan Renewed!',
             `"${target.title}" is now extended until ${newEndDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}. Thank you for partnering with PgHub!`
           );
-        }
+      };
+
+      if (totalAmount <= 0) {
+        completeRenewal({ txId: `FREE-XMAS-${Date.now()}`, paymentRecord: null });
+        return;
+      }
+
+      openPaymentGateway({
+        amount: totalAmount,
+        baseAmount: plan.price,
+        addonAmount: feat ? feat.price : 0,
+        category: 'owner',
+        ownerId: ownerEmail,
+        property: target.title,
+        purpose: `Listing Renewal (${plan.label})${feat ? ' + ' + feat.label : ''} - ${target.title}`,
+        bookingId: `REN-${Date.now()}`,
+        onSuccess: completeRenewal
       });
     }
 
     function openFeatureListingModal(pgId) {
-      const ownerProperties = getOwnerPropertiesList();
-      const target = ownerProperties.find(p => String(p.id) === String(pgId))
-        || state.pgs.find(p => String(p.id) === String(pgId));
+      const target = findPgById(pgId, getOwnerPropertiesList());
       if (!target) {
         showAlert('Property Not Found', 'Unable to load listing details to Feature On.');
         return;
@@ -4399,8 +5386,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       if (totalEl) totalEl.innerText = `₹${selected.price.toLocaleString('en-IN')}`;
 
       const pgId = document.getElementById('feature-pg-id')?.value;
-      const target = getOwnerPropertiesList().find(p => String(p.id) === String(pgId))
-        || state.pgs.find(p => String(p.id) === String(pgId));
+      const target = findPgById(pgId, getOwnerPropertiesList());
       const previewEl = document.getElementById('standalone-feature-expiry-preview');
       if (previewEl) {
         const prevEnd = target?.featureExpiresAt ? new Date(target.featureExpiresAt) : null;
@@ -4413,8 +5399,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
 
     function submitOwnerFeaturePayment() {
       const pgId = document.getElementById('feature-pg-id')?.value;
-      const target = getOwnerPropertiesList().find(p => String(p.id) === String(pgId))
-        || state.pgs.find(p => String(p.id) === String(pgId));
+      const target = findPgById(pgId, getOwnerPropertiesList());
       if (!target) {
         showAlert('Listing Not Found', 'Please select a valid listing to Feature On.');
         return;
@@ -4472,6 +5457,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
           const featNotif = {
             id: Date.now(),
             recipient: ownerEmail,
+            targetRole: 'owner',
             title: `⚡ Featured Boost Activated: ${target.title}`,
             msg: `Your listing "${target.title}" is now Featured (${feat.label}) until ${newFeatEnd.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}.`,
             date: new Date().toISOString().split('T')[0],
@@ -4546,6 +5532,16 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       setRating(5);
     }
 
+    let currentOwnerReviewFilter = 'all';
+
+    function filterOwnerReviews(rating) {
+      currentOwnerReviewFilter = rating;
+      document.querySelectorAll('#btn-filter-own-rev-all, #btn-filter-own-rev-1, #btn-filter-own-rev-2, #btn-filter-own-rev-3, #btn-filter-own-rev-4, #btn-filter-own-rev-5').forEach(btn => btn.classList.remove('active'));
+      const activeBtn = document.getElementById(rating === 'all' ? 'btn-filter-own-rev-all' : ('btn-filter-own-rev-' + rating));
+      if (activeBtn) activeBtn.classList.add('active');
+      renderOwnerFeedbacks();
+    }
+
     function setOwnerRating(val) {
       state.ownerSelectedRating = Number(val) || 5;
       document.querySelectorAll('#owner-star-picker .rating-choice-btn').forEach(btn => {
@@ -4557,12 +5553,22 @@ import { supabase, supabaseConfigured } from "./supabase.js";
 
     function handleOwnerFeedbackSubmit(e) {
       e.preventDefault();
+      const form = e.target;
+      const nameInput = document.getElementById('owner-fb-name');
+      const stayInput = document.getElementById('owner-fb-stay');
+      const msgInput = document.getElementById('owner-fb-msg');
+      const customName = nameInput ? nameInput.value.trim() : '';
+      const stayVal = stayInput ? stayInput.value.trim() : '';
+      const msgVal = msgInput ? msgInput.value.trim() : '';
+      if (!msgVal) return;
+
       const ownerFeedback = {
         id: `owner-feedback-${Date.now()}`,
         owner: getAccountIdentity(state.currentUser),
-        name: state.currentUser?.name || getAccountIdentity(state.currentUser),
-        rating: state.ownerSelectedRating,
-        msg: document.getElementById('owner-fb-msg').value,
+        name: customName || state.currentUser?.name || getAccountIdentity(state.currentUser),
+        stay: stayVal || 'Verified PG Property',
+        rating: state.ownerSelectedRating || 5,
+        msg: msgVal,
         date: new Date().toISOString().split('T')[0],
         status: 'Pending'
       };
@@ -4570,9 +5576,53 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       saveState();
       renderOwnerFeedbacks();
       void syncDb('save_feedback', { feedbackType: 'owner', feedback: ownerFeedback });
-      showAlert("Owner Feedback Logged", "Thank you. Your feedback has been submitted for admin review.");
-      e.target.reset();
+      showAlert("Owner Review Submitted!", "Thank you! Your owner review has been recorded and submitted for Admin approval.");
+      form.reset();
       setOwnerRating(5);
+    }
+
+    function buildOwnerReviewArticleHtml(f, { compactDash = false } = {}) {
+      const isPending = f.status === 'Pending';
+      const statusBadge = isPending
+        ? '<span class="badge badge-featured" style="font-size:0.68rem; padding:2px 8px;">Pending Admin Review</span>'
+        : '<span class="badge badge-success" style="font-size:0.68rem; padding:2px 8px;"><i data-lucide="check-circle" style="width:11px; height:11px; display:inline-block; vertical-align:middle;"></i> Verified PG Owner</span>';
+      if (compactDash) {
+        return `
+          <article class="card review-card">
+            <div class="card-body" style="padding:0;">
+              <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+                <strong>${escapeHtml(f.name || f.owner)}</strong>
+                ${statusBadge}
+              </div>
+              ${f.stay ? `<small style="color:var(--muted); font-size:0.76rem; display:block; margin-top:2px;">${escapeHtml(f.stay)}</small>` : ''}
+              <div style="margin-top:8px;">${getStarsGraphicHtml(f.rating || 5)}</div>
+              <p style="color:var(--text); font-size:0.88rem; margin-top:8px; line-height:1.4;">"${escapeHtml(f.msg)}"</p>
+              <small style="color:var(--muted); margin-top:auto; padding-top:10px;">Published ${escapeHtml(f.date || 'Recent')}</small>
+            </div>
+          </article>
+        `;
+      }
+      return `
+        <article class="review-card">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:10px;">
+              <div style="width:38px; height:38px; border-radius:50%; background:linear-gradient(135deg, #4f46e5, #818cf8); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:0.9rem;">
+                ${escapeHtml((f.name || f.owner || 'Owner').charAt(0).toUpperCase())}
+              </div>
+              <div>
+                <strong style="color:var(--text); font-size:0.95rem;">${escapeHtml(f.name || f.owner || 'Verified PG Owner')}</strong>
+                ${f.stay ? `<div style="font-size:0.78rem; color:var(--muted);"><i data-lucide="map-pin" style="width:11px; height:11px; display:inline-block; vertical-align:middle;"></i> ${escapeHtml(f.stay)}</div>` : ''}
+              </div>
+            </div>
+            <div style="display:flex; flex-direction:column; align-items:flex-end; gap:4px;">
+              ${statusBadge}
+              <small style="color:var(--muted); font-size:0.75rem;">${escapeHtml(f.date || 'Recent')}</small>
+            </div>
+          </div>
+          <div style="margin-top:10px;">${getStarsGraphicHtml(f.rating || 5)}</div>
+          <p style="color:var(--text); font-size:0.92rem; margin-top:10px; line-height:1.5;">"${escapeHtml(f.msg)}"</p>
+        </article>
+      `;
     }
 
     function renderOwnerFeedbacks() {
@@ -4580,35 +5630,51 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       const dashContainer = document.getElementById('owner-dash-community-feedbacks');
       if (!container && !dashContainer) return;
 
-      // Display community reviews from ALL owners that are not hidden
-      const allOwnerFeedbacks = (state.ownerFeedbacks || []).filter(f => f.status !== 'Hidden');
+      const activeOwner = getAccountIdentity(state.currentUser);
+      const visibleOwnerFeedbacks = (state.ownerFeedbacks || []).filter(f => {
+        if (!f || f.status === 'Hidden') return false;
+        if (f.status === 'Pending') {
+          const fbOwner = String(f.owner || f.email || '').trim().toLowerCase();
+          return Boolean(activeOwner && fbOwner === activeOwner);
+        }
+        return true;
+      });
 
-      const html = allOwnerFeedbacks.length === 0
-        ? '<p style="color:var(--muted); font-size:0.85rem;">No owner community reviews yet. Be the first to share your experience!</p>'
-        : allOwnerFeedbacks.map(f => `
-          <div class="notif-card review-card" style="margin-bottom:10px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-              <strong>${escapeHtml(f.name || f.owner)}</strong>
-              <span class="badge badge-info" style="font-size:0.7rem;">Verified PG Owner</span>
-            </div>
-            <div style="margin-top:6px;">${getStarsGraphicHtml(f.rating || 5)}</div>
-            <p style="font-size:0.88rem; margin-top:6px; color:#334155;">"${escapeHtml(f.msg)}"</p>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; flex-wrap:wrap; gap:6px;">
-              <small style="color:var(--muted); font-size:0.75rem;">Submitted: ${escapeHtml(f.date)}</small>
-              <span style="font-size:0.72rem; color:var(--success); font-weight:600;"><i data-lucide="check-circle" style="width:12px; height:12px; display:inline-block; vertical-align:middle;"></i> Community Review</span>
-            </div>
-          </div>
-        `).join('');
+      const avgEl = document.getElementById('owner-avg-rating');
+      if (avgEl && visibleOwnerFeedbacks.length > 0) {
+        const avg = (visibleOwnerFeedbacks.reduce((sum, f) => sum + Number(f.rating || 5), 0) / visibleOwnerFeedbacks.length).toFixed(1);
+        avgEl.innerText = avg;
+      } else if (avgEl) {
+        avgEl.innerText = '5.0';
+      }
 
-      if (container) container.innerHTML = html;
-      if (dashContainer) dashContainer.innerHTML = html;
+      const defaultDisplayName = state.currentUser?.name || '';
+      const nameInp = document.getElementById('owner-fb-name');
+      if (nameInp && !nameInp.value && defaultDisplayName) nameInp.value = defaultDisplayName;
+
+      if (dashContainer) {
+        dashContainer.innerHTML = visibleOwnerFeedbacks.length > 0
+          ? visibleOwnerFeedbacks.slice(0, 6).map(f => buildOwnerReviewArticleHtml(f, { compactDash: true })).join('')
+          : '<p style="color:var(--muted); font-size:0.85rem;">No owner community reviews yet. Be the first to share your experience!</p>';
+      }
+
+      if (container) {
+        const filteredOwnerFeedbacks = currentOwnerReviewFilter === 'all'
+          ? visibleOwnerFeedbacks
+          : visibleOwnerFeedbacks.filter(f => Number(f.rating) === Number(currentOwnerReviewFilter));
+        const countEl = document.getElementById('owner-review-count');
+        if (countEl) countEl.innerText = filteredOwnerFeedbacks.length;
+        container.innerHTML = filteredOwnerFeedbacks.length === 0
+          ? '<div class="review-card" style="padding:24px; text-align:center; color:var(--muted); border-left: 1.5px solid #cbd5e1;">No owner reviews found matching the selected star rating.</div>'
+          : filteredOwnerFeedbacks.map(f => buildOwnerReviewArticleHtml(f, { compactDash: false })).join('');
+      }
       if (window.lucide) window.lucide.createIcons();
     }
 
     // ADMIN MODERATION: HIDE REASON WORKFLOW
     function triggerAdminHideReasonModal(pgId) {
       state.targetHidePgId = pgId;
-      const item = state.pgs.find(p => String(p.id) === String(pgId));
+      const item = findPgById(pgId);
       const titleEl = document.getElementById('adm-hide-property-title');
       if (titleEl && item) {
         titleEl.innerText = `Property: ${item.title} (Owner: ${item.ownerId || 'N/A'})`;
@@ -4622,8 +5688,9 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     }
 
     async function confirmAdminHideProperty() {
+      listingMutationEpoch += 1;
       const pgId = state.targetHidePgId;
-      const item = state.pgs.find(p => String(p.id) === String(pgId));
+      const item = findPgById(pgId);
       if (!item) {
         closeModal('modal-admin-hide-reason');
         showAlert("Error", "Listing not found.");
@@ -4638,6 +5705,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
 
       item.visibleOnPortal = false;
       item.status = 'hidden';
+      syncOwnerListingsCache(item, pgId);
 
       let hideNotif = null;
       // Send moderation notification directly to respective owner
@@ -4645,6 +5713,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         hideNotif = {
           id: Date.now(),
           recipient: item.ownerId,
+          targetRole: 'owner',
           title: `⚠️ Action Required: "${item.title}" Hidden by Admin`,
           msg: `Your property listing "${item.title}" has been hidden from live resident search. Reason: ${fullReason}. Please update the property details to request re-activation.`,
           date: new Date().toISOString().split('T')[0],
@@ -4671,19 +5740,31 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       closeModal('modal-admin-hide-reason');
       saveState();
       renderAdminPgs();
+      void loadAdminOwnerApplications();
+      renderOwnerDashboard();
+      renderUserPortal();
+      updateHeroStats();
       updateNotificationsUI();
       showAlert("Listing Hidden & Owner Notified", `"${item.title}" is now hidden. An actionable notification with your feedback has been sent to ${item.ownerId}.`);
     }
 
     async function adminShowProperty(pgId) {
-      const item = state.pgs.find(p => String(p.id) === String(pgId));
+      listingMutationEpoch += 1;
+      const item = findPgById(pgId);
       if (!item) {
         showAlert("Listing Unavailable", "Refresh admin listings and try again.");
         return;
       }
 
+      const wasPendingLocalSync = Boolean(item.pendingLocalSync);
       item.visibleOnPortal = true;
       item.status = 'published';
+      item.isEditedListing = false;
+      item.publishedAt = new Date().toISOString();
+      if (item.attributes && typeof item.attributes === 'object') {
+        item.attributes.isEditedListing = false;
+        item.attributes.publishedAt = item.publishedAt;
+      }
 
       let approveNotif = null;
       // Send approval notification directly to respective owner
@@ -4691,6 +5772,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         approveNotif = {
           id: Date.now(),
           recipient: item.ownerId,
+          targetRole: 'owner',
           title: `✅ Listing Approved & Published: ${item.title}`,
           msg: `Great news! Your property "${item.title}" has been reviewed, approved, and is now published live on the PgHub resident search.`,
           date: new Date().toISOString().split('T')[0],
@@ -4699,25 +5781,71 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         state.notifications.unshift(approveNotif);
       }
 
-      if (isSupabaseConfigured()) {
+      let targetListingId = String(item.id || pgId);
+      let dbPersistedOk = false;
+      const needsDbSave = wasPendingLocalSync || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetListingId);
+      if (needsDbSave) {
+        const syncedSave = await syncDb('save_listing', {
+          listing: { ...item, isEdit: false, status: 'published', visibleOnPortal: true },
+          ownerEmail: item.ownerId || getAccountIdentity(state.currentUser)
+        });
+        if (syncedSave?.ok && syncedSave.listing?.id) {
+          const savedMapped = mapSupabaseListing(syncedSave.listing);
+          targetListingId = String(savedMapped.id);
+          Object.assign(item, savedMapped, {
+            visibleOnPortal: true,
+            status: 'published',
+            isEditedListing: false,
+            pendingLocalSync: false,
+            publishedAt: item.publishedAt
+          });
+          if (item.attributes && typeof item.attributes === 'object') {
+            item.attributes.isEditedListing = false;
+            item.attributes.publishedAt = item.publishedAt;
+          }
+          dbPersistedOk = true;
+        }
+      }
+
+      syncOwnerListingsCache(item, pgId);
+
+      const isUuidTarget = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetListingId);
+      if (isUuidTarget && isSupabaseConfigured()) {
         try {
-          await supabaseClient.from('listings').update({ status: 'published' }).eq('id', pgId);
+          await supabaseClient.from('listings').update({ status: 'published', visible_on_portal: true, published_at: item.publishedAt }).eq('id', targetListingId);
         } catch (_) {}
       }
 
-      await syncDb('admin_moderate_listing', {
+      const modRes = await syncDb('admin_moderate_listing', {
         adminEmail: getAccountIdentity(state.currentUser),
-        listingId: pgId,
+        listingId: targetListingId,
         status: 'published',
         visibleOnPortal: true,
         reason: null,
         notification: approveNotif
       });
+      if (modRes?.ok) {
+        dbPersistedOk = true;
+        item.pendingLocalSync = false;
+      }
+
+      if (dbPersistedOk && isUuidTarget) {
+        clearPendingEditRecord(targetListingId, item);
+        clearPendingEditRecord(pgId, item);
+      } else {
+        item.pendingLocalSync = true;
+        savePendingEditRecord(item, { isEdit: false, preserveStatus: true });
+      }
 
       saveState();
       renderAdminPgs();
+      void loadAdminOwnerApplications();
+      renderOwnerDashboard();
+      renderUserPortal();
+      applyListingFilters();
+      updateHeroStats();
       updateNotificationsUI();
-      showAlert("Listing Approved & Live", `"${item.title}" has been approved and published live. The owner (${item.ownerId}) has received an approval notification.`);
+      showAlert("Listing Approved & Live", `"${item.title}" has been approved and published live on the Users page. The owner (${item.ownerId}) has received an approval notification.`);
     }
 
     // ADMIN CONSOLE TAB SWITCHING
@@ -4741,7 +5869,9 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         renderAdminFeedbacks();
         switchFeedbackView('user');
       }
-      if (tab === 'profile') renderAdminNotifications();
+      if (tab === 'profile') {
+        markAdminNotificationsRead();
+      }
       void loadAdminStateFromDb();
     }
 
@@ -4776,7 +5906,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
               <strong>${escapeHtml(b.pg?.title || 'PG Accommodation')}</strong><br>
               <small style="color:var(--muted);">${escapeHtml(b.pg?.roomType || 'Room')} · ${escapeHtml(b.pg?.location || '')}</small>
             </td>
-            <td><small style="color:var(--muted);">${escapeHtml(b.ownerId || b.pg?.ownerId || 'DarkGenisisApex@gmail.com')}</small></td>
+            <td><small style="color:var(--muted);">${escapeHtml(b.ownerId || b.pg?.ownerId || 'tnpghub@gmail.com')}</small></td>
             <td>
               <span class="badge badge-info" style="font-size:0.7rem;">${escapeHtml(res.purpose || 'Stay')}</span><br>
               <small style="color:var(--muted);">"${escapeHtml(res.reason || 'Study/Work accommodation')}"</small>
@@ -4841,108 +5971,194 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       return getListingExpiryInfo(item);
     }
 
-    function renderAdminPgs() {
-      const tbody = document.getElementById('admin-pg-table');
-      if (!tbody) return;
-      tbody.innerHTML = '';
+    /** Build a table row for any Admin Property & Audit section (live, expiring, or dropped). */
+    function buildAdminPgRowHtml(item, sectionMode, expInfo) {
+      const exp = expInfo || getListingExpiryInfo(item);
+      const safeId = String(item.id).replace(/'/g, "\\'");
+      const contact = getOwnerContact(item);
+      const ownerLabel = item.ownerId || contact.email || 'tnpghub@gmail.com';
+      const ownerPhone = contact.phone && contact.phone !== 'Not provided' ? contact.phone : '';
+      const planName = exp.months === 12 ? '1 Year' : `${exp.months} Months`;
 
-      state.pgs = dedupeListings(state.pgs);
-      if (!Array.isArray(state.pgs) || !state.pgs.length) {
-        const countBadge = document.getElementById('admin-pg-counts');
-        if (countBadge) countBadge.innerText = 'Live: 0 · Pending: 0 · Hidden: 0';
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 24px; color:var(--muted);">No listings are available for review.</td></tr>';
-        return;
+      const featDurLabel = item.featureDuration && item.featureDuration !== 'None'
+        ? item.featureDuration
+        : (item.isFeatured ? '1 Month Featuring' : '');
+      let featHighlightHtml = '';
+      if (item.isFeatured || (item.featureDuration && item.featureDuration !== 'None')) {
+        let featExpiryDate = item.featureExpiresAt ? new Date(item.featureExpiresAt) : null;
+        if (!featExpiryDate || Number.isNaN(featExpiryDate.getTime())) {
+          const baseDate = item.paidAt || item.createdAt ? new Date(item.paidAt || item.createdAt) : new Date();
+          const durLower = String(featDurLabel).toLowerCase();
+          const fMonths = durLower.includes('3 month') ? 3 : (durLower.includes('2 month') ? 2 : 1);
+          featExpiryDate = new Date(baseDate.getTime());
+          featExpiryDate.setMonth(featExpiryDate.getMonth() + fMonths);
+        }
+        const featUntilStr = featExpiryDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+        const daysLeft = Math.ceil((featExpiryDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+        const featDaysLeftText = daysLeft > 0 ? `${daysLeft}d left` : 'Expired';
+        featHighlightHtml = `<div style="margin-top:5px; display:inline-flex; align-items:center; gap:5px; padding:4px 8px; border-radius:6px; background:linear-gradient(135deg,#fef3c7,#fde68a); border:1.5px solid #f59e0b; color:#92400e; font-size:0.73rem; font-weight:800; box-shadow:0 1px 3px rgba(245,158,11,0.2);"><span>&#9733; Feature On: ${escapeHtml(featDurLabel)}</span><span style="color:#b45309;">&bull; Till ${escapeHtml(featUntilStr)} (${escapeHtml(featDaysLeftText)})</span></div>`;
       }
 
-      let liveCount = 0;
-      let pendingCount = 0;
-      let hiddenCount = 0;
+      const isHidden = item.status === 'hidden';
+      const isLiveOnPortal = Boolean((item.visibleOnPortal === true || item.status === 'published') && !isHidden && !exp.isExpired);
+      const dropReason = String(item.hideReason || item.attributes?.hideReason || '').trim();
 
-      state.pgs.forEach(item => {
-        const safeId = String(item.id).replace(/'/g, "\\'");
-        const isLiveOnPortal = Boolean(item.visibleOnPortal === true || item.status === 'published');
-        if (isLiveOnPortal) liveCount++;
-        else if (item.status === 'hidden') hiddenCount++;
-        else pendingCount++;
-        
-        // Exact Listing Period from date - to date
-        const { fromStr, toStr, months } = formatListingPeriodDates(item);
-        const planName = months === 12 ? '1 Year' : `${months} Months`;
-        const featDurLabel = item.featureDuration && item.featureDuration !== 'None'
-          ? item.featureDuration
-          : (item.isFeatured ? '1 Month Featuring' : '');
-        let featHighlightHtml = '';
-        if (item.isFeatured || (item.featureDuration && item.featureDuration !== 'None')) {
-          let featUntilStr = '';
-          let featDaysLeftText = '';
-          let featExpiryDate = item.featureExpiresAt ? new Date(item.featureExpiresAt) : null;
-          if (!featExpiryDate || Number.isNaN(featExpiryDate.getTime())) {
-            const baseDate = item.paidAt || item.createdAt ? new Date(item.paidAt || item.createdAt) : new Date();
-            const durLower = String(featDurLabel).toLowerCase();
-            const fMonths = durLower.includes('3 month') ? 3 : (durLower.includes('2 month') ? 2 : 1);
-            featExpiryDate = new Date(baseDate.getTime());
-            featExpiryDate.setMonth(featExpiryDate.getMonth() + fMonths);
-          }
-          featUntilStr = featExpiryDate.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-          const daysLeft = Math.ceil((featExpiryDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
-          featDaysLeftText = daysLeft > 0 ? `${daysLeft}d left` : 'Expired';
-          featHighlightHtml = `<div style="margin-top:5px; display:inline-flex; align-items:center; gap:5px; padding:4px 8px; border-radius:6px; background:linear-gradient(135deg,#fef3c7,#fde68a); border:1.5px solid #f59e0b; color:#92400e; font-size:0.73rem; font-weight:800; box-shadow:0 1px 3px rgba(245,158,11,0.2);"><span>&#9733; Feature On: ${escapeHtml(featDurLabel)}</span><span style="color:#b45309;">&bull; Till ${escapeHtml(featUntilStr)} (${escapeHtml(featDaysLeftText)})</span></div>`;
+      let statusPill = '';
+      if (sectionMode === 'expiring') {
+        statusPill = `<span class="badge badge-featured" style="font-size:0.68rem; font-weight:800;">Renewal Needed &bull; ${escapeHtml(exp.statusText)}</span>`;
+      } else if (sectionMode === 'dropped') {
+        const dropLabel = isHidden && exp.isExpired
+          ? 'Hidden &amp; Expired (Dropped Out)'
+          : isHidden
+            ? 'Hidden by Admin (Dropped Out)'
+            : `Listing Period Ended (${escapeHtml(exp.statusText)})`;
+        statusPill = `<span class="badge badge-danger" style="font-size:0.68rem; font-weight:700;">${dropLabel}</span>`;
+        if (dropReason) {
+          statusPill += `<div style="margin-top:4px; font-size:0.74rem; color:#991b1b; max-width:260px; white-space:normal;">Reason: ${escapeHtml(dropReason)}</div>`;
         }
+      } else {
+        const soonTag = exp.isExpiringSoon
+          ? ` <span class="badge badge-featured" style="font-size:0.65rem; font-weight:700; margin-left:4px;">${escapeHtml(exp.statusText)}</span>`
+          : '';
+        statusPill = `<span class="badge badge-success" style="font-size:0.68rem; font-weight:700;">Live on User Page</span>${soonTag}`;
+      }
 
-        const statusPill = isLiveOnPortal
-          ? `<span class="badge badge-success" style="font-size:0.68rem; font-weight:700;">Live</span>`
-          : item.status === 'hidden'
-            ? `<span class="badge badge-danger" style="font-size:0.68rem; font-weight:700;">Hidden</span>`
-            : `<span class="badge badge-featured" style="font-size:0.68rem; font-weight:700;">Pending Review</span>`;
+      const rowBg = sectionMode === 'expiring'
+        ? 'background:#fffbeb;'
+        : sectionMode === 'dropped'
+          ? 'background:#fef2f2;'
+          : (item.isFeatured ? 'background:#fffbeb;' : '');
 
-        tbody.innerHTML += `
-          <tr style="${item.isFeatured ? 'background:#fffbeb;' : ''}">
-            <td><strong>${escapeHtml(item.title)}</strong><br><small style="color:var(--muted)">${escapeHtml(item.location || '')}</small></td>
-            <td><small style="color:var(--muted); font-family: monospace;">${escapeHtml(item.ownerId || 'DarkGenisisApex@gmail.com')}</small></td>
-            <td><span class="badge badge-info">${escapeHtml(item.roomType || 'Single Room')}</span></td>
-            <td><span class="badge badge-info">₹${Number(item.price || 0).toLocaleString('en-IN')}/mo</span></td>
-            <td>${escapeHtml(planName)}</td>
-            <td>
-              <div style="font-weight:700; font-size:0.82rem; color:var(--text); white-space:nowrap;">${fromStr} &ndash; ${toStr}</div>
-              <div style="margin-top:2px;">${statusPill}</div>
-              ${featHighlightHtml}
-            </td>
-            <td style="white-space: nowrap;">
-              ${isLiveOnPortal ?
-                `<button type="button" class="btn btn-danger btn-sm" onclick="triggerAdminHideReasonModal('${safeId}')" style="margin-right: 4px;">
-                    <i data-lucide="eye-off" style="width:12px;height:12px;display:inline-block;vertical-align:middle;margin-right:2px;"></i> Hide &amp; Notify
-                  </button>` :
-                `<button type="button" class="btn btn-success btn-sm" onclick="adminShowProperty('${safeId}')" style="margin-right: 4px;">
-                    <i data-lucide="check-circle" style="width:12px;height:12px;display:inline-block;vertical-align:middle;margin-right:2px;"></i> Approve &amp; Notify
-                  </button>`}
-              <button type="button" class="btn btn-outline btn-sm" onclick="openPgDetailModal('${safeId}')" style="margin-right: 4px;">
-                <i data-lucide="search" style="width:12px;height:12px;display:inline-block;vertical-align:middle;margin-right:2px;"></i> Inspect
-              </button>
-              <button type="button" class="btn btn-outline btn-sm" style="border-color:#fca5a5; color:#b91c1c;" onclick="adminDeleteProperty('${safeId}')">
-                <i data-lucide="trash-2" style="width:12px;height:12px;display:inline-block;vertical-align:middle;margin-right:2px;"></i> Delete
-              </button>
-            </td>
-          </tr>
-        `;
+      const primaryBtn = sectionMode === 'expiring'
+        ? `<button type="button" class="btn btn-primary btn-sm" onclick="adminSendRenewalAttention('${safeId}')" style="margin-right: 4px; background:#d97706; border-color:#d97706;">
+             <i data-lucide="bell-ring" style="width:12px;height:12px;display:inline-block;vertical-align:middle;margin-right:2px;"></i> Renewal Attention
+           </button>`
+        : isLiveOnPortal
+          ? `<button type="button" class="btn btn-danger btn-sm" onclick="triggerAdminHideReasonModal('${safeId}')" style="margin-right: 4px;">
+               <i data-lucide="eye-off" style="width:12px;height:12px;display:inline-block;vertical-align:middle;margin-right:2px;"></i> Hide &amp; Notify
+             </button>`
+          : `<button type="button" class="btn btn-success btn-sm" onclick="adminShowProperty('${safeId}')" style="margin-right: 4px;">
+               <i data-lucide="check-circle" style="width:12px;height:12px;display:inline-block;vertical-align:middle;margin-right:2px;"></i> ${exp.isExpired ? 'Restore &amp; Notify' : 'Approve &amp; Notify'}
+             </button>`;
+
+      return `
+        <tr style="${rowBg}">
+          <td><strong>${escapeHtml(item.title)}</strong><br><small style="color:var(--muted)">${escapeHtml(item.location || '')}</small></td>
+          <td>
+            <small style="color:var(--muted); font-family: monospace;">${escapeHtml(ownerLabel)}</small>
+            ${ownerPhone ? `<br><small style="color:#475569;">${escapeHtml(ownerPhone)}</small>` : ''}
+          </td>
+          <td><span class="badge badge-info">${escapeHtml(item.roomType || 'Single Room')}</span></td>
+          <td><span class="badge badge-info">₹${Number(item.price || 0).toLocaleString('en-IN')}/mo</span></td>
+          <td>${escapeHtml(planName)}</td>
+          <td>
+            <div style="font-weight:700; font-size:0.82rem; color:var(--text); white-space:nowrap;">${escapeHtml(exp.fromStr)} &ndash; ${escapeHtml(exp.toStr)}</div>
+            <div style="margin-top:3px;">${statusPill}</div>
+            ${featHighlightHtml}
+          </td>
+          <td style="white-space: nowrap;">
+            ${primaryBtn}
+            <button type="button" class="btn btn-outline btn-sm" onclick="openPgDetailModal('${safeId}')" style="margin-right: 4px;">
+              <i data-lucide="search" style="width:12px;height:12px;display:inline-block;vertical-align:middle;margin-right:2px;"></i> Inspect
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" style="border-color:#fca5a5; color:#b91c1c;" onclick="adminDeleteProperty('${safeId}')">
+              <i data-lucide="trash-2" style="width:12px;height:12px;display:inline-block;vertical-align:middle;margin-right:2px;"></i> Delete
+            </button>
+          </td>
+        </tr>
+      `;
+    }
+
+    function renderAdminPgs() {
+      const liveTbody = document.getElementById('admin-pg-table');
+      const expiringTbody = document.getElementById('admin-expiring-pg-table');
+      const droppedTbody = document.getElementById('admin-dropped-pg-table');
+      if (!liveTbody && !expiringTbody && !droppedTbody) return;
+
+      state.pgs = dedupeListings(state.pgs);
+      const list = Array.isArray(state.pgs) ? state.pgs : [];
+      const pendingApps = Array.isArray(state.adminProfiles)
+        ? state.adminProfiles.filter(p => p.owner_applied_at && !p.owner_approved_at).length
+        : 0;
+
+      const livePgs = [];
+      const expiringPgs = [];
+      const droppedPgs = [];
+      let pendingPgCount = 0;
+
+      list.forEach(item => {
+        if (!item) return;
+        const exp = getListingExpiryInfo(item);
+        const isHidden = item.status === 'hidden';
+        const isPending = item.status === 'pending_review' || (!item.visibleOnPortal && item.status !== 'published' && !isHidden);
+        if (isPending) {
+          pendingPgCount += 1;
+        } else if (isHidden || exp.isExpired) {
+          droppedPgs.push({ item, exp });
+        } else {
+          livePgs.push({ item, exp });
+          if (exp.isExpiringSoon) expiringPgs.push({ item, exp });
+        }
       });
+
+      livePgs.sort((a, b) => Number(Boolean(b.item.isFeatured)) - Number(Boolean(a.item.isFeatured)));
+      expiringPgs.sort((a, b) => a.exp.daysLeft - b.exp.daysLeft);
+
+      if (liveTbody) {
+        liveTbody.innerHTML = livePgs.length
+          ? livePgs.map(({ item, exp }) => buildAdminPgRowHtml(item, 'live', exp)).join('')
+          : '<tr><td colspan="7" style="text-align:center; padding: 20px; color:var(--muted);">No PGs are currently live on the User Page.</td></tr>';
+      }
+      if (expiringTbody) {
+        expiringTbody.innerHTML = expiringPgs.length
+          ? expiringPgs.map(({ item, exp }) => buildAdminPgRowHtml(item, 'expiring', exp)).join('')
+          : '<tr><td colspan="7" style="text-align:center; padding: 20px; color:var(--muted);">No live PGs are nearing their end of listing date (within 15 days).</td></tr>';
+      }
+      if (droppedTbody) {
+        droppedTbody.innerHTML = droppedPgs.length
+          ? droppedPgs.map(({ item, exp }) => buildAdminPgRowHtml(item, 'dropped', exp)).join('')
+          : '<tr><td colspan="7" style="text-align:center; padding: 20px; color:var(--muted);">No previously listed or dropped-out PGs found.</td></tr>';
+      }
+
+      const appTotal = pendingPgCount + pendingApps;
+      const appCountEl = document.getElementById('admin-owner-apps-count');
+      if (appCountEl) appCountEl.innerText = `${appTotal} Pending`;
+      const liveCountEl = document.getElementById('admin-live-pg-count');
+      if (liveCountEl) liveCountEl.innerText = `${livePgs.length} Live`;
+      const expCountEl = document.getElementById('admin-expiring-pg-count');
+      if (expCountEl) expCountEl.innerText = `${expiringPgs.length} Ending Soon`;
+      const dropCountEl = document.getElementById('admin-dropped-pg-count');
+      if (dropCountEl) dropCountEl.innerText = `${droppedPgs.length} Dropped Out`;
+
       const countBadge = document.getElementById('admin-pg-counts');
-      if (countBadge) countBadge.innerText = `Live on Users Page: ${liveCount} · Pending: ${pendingCount} · Hidden: ${hiddenCount}`;
+      if (countBadge) {
+        countBadge.innerText = `Applications: ${appTotal} · Live: ${livePgs.length} · Ending Soon: ${expiringPgs.length} · Dropped Out: ${droppedPgs.length}`;
+      }
+      void loadAdminOwnerApplications();
       if (window.lucide) window.lucide.createIcons();
     }
 
     async function adminDeleteProperty(pgId) {
-      const target = state.pgs.find(p => String(p.id) === String(pgId));
-      state.pgs = state.pgs.filter(p => String(p.id) !== String(pgId));
+      listingMutationEpoch += 1;
+      const target = findPgById(pgId);
+      const resolvedId = String(target?.id || pgId);
+      markListingDeleted(resolvedId, target);
+      if (resolvedId !== String(pgId)) markListingDeleted(pgId, target);
+      clearPendingEditRecord(resolvedId, target);
+      state.pgs = state.pgs.filter(p => String(p.id) !== resolvedId && String(p.id) !== String(pgId) && String(p.attributes?.clientTempId || '') !== String(pgId));
       if (Array.isArray(state.ownerListings)) {
-        state.ownerListings = state.ownerListings.filter(p => String(p.id) !== String(pgId));
+        state.ownerListings = state.ownerListings.filter(p => String(p.id) !== resolvedId && String(p.id) !== String(pgId) && String(p.attributes?.clientTempId || '') !== String(pgId));
       }
       saveState();
       renderAdminPgs();
+      void loadAdminOwnerApplications();
+      renderOwnerDashboard();
       renderUserPortal();
+      applyListingFilters();
       updateHeroStats();
       await syncDb('admin_delete_listing', {
         adminEmail: getAccountIdentity(state.currentUser),
-        listingId: String(pgId)
+        listingId: resolvedId
       });
       if (target) {
         showAlert("Listing Removed", `"${target.title}" has been deleted from Admin & database.`);
@@ -4994,7 +6210,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
             residentPayments.push({
               id: b.bookingId || `BK-${Date.now()}`,
               payer: (b.resident && b.resident.email) || b.accountEmail || 'resident@pghub.com',
-              ownerEmail: b.ownerId || b.pg.ownerId || 'DarkGenisisApex@gmail.com',
+              ownerEmail: b.ownerId || b.pg.ownerId || 'tnpghub@gmail.com',
               residentName: (b.resident && b.resident.name) || 'Resident Member',
               phone: (b.resident && b.resident.phone) || 'Not provided',
               property: b.pg.title || 'PG Accommodation',
@@ -5137,8 +6353,13 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       });
 
       state.ownerFeedbacks.forEach(f => {
-        const badgeCls = (f.status === 'Published' || f.status === 'Reviewed') ? 'badge-success' : (f.status === 'Hidden' ? 'badge-danger' : 'badge-featured');
+        const isPublished = f.status === 'Published' || f.status === 'Reviewed';
+        const isPending = f.status === 'Pending';
+        const badgeCls = isPublished ? 'badge-success' : (f.status === 'Hidden' ? 'badge-danger' : 'badge-featured');
         const safeFbId = String(f.id).replace(/'/g, "\\'");
+        const nextStatus = isPublished ? 'Hidden' : 'Published';
+        const btnCls = isPublished ? 'btn-danger' : 'btn-success';
+        const btnLabel = isPublished ? 'Hide' : (isPending ? 'Approve & Publish' : 'Show');
         ownerTbody.innerHTML += `
           <tr>
             <td><strong>${escapeHtml(f.name || f.owner)}</strong></td>
@@ -5147,7 +6368,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
             <td>${escapeHtml(f.date)}</td>
             <td><span class="badge ${badgeCls}">${escapeHtml(f.status || 'Published')}</span></td>
             <td>
-              <button class="btn ${f.status === 'Hidden' ? 'btn-success' : 'btn-danger'} btn-sm" onclick="updateFeedbackStatus('owner', '${safeFbId}', '${f.status === 'Hidden' ? 'Published' : 'Hidden'}')">${f.status === 'Hidden' ? 'Show' : 'Hide'}</button>
+              <button class="btn ${btnCls} btn-sm" onclick="updateFeedbackStatus('owner', '${safeFbId}', '${nextStatus}')">${btnLabel}</button>
             </td>
           </tr>
         `;
@@ -5201,10 +6422,18 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       if (!isUserLoggedIn()) return [];
       const identity = getAccountIdentity(state.currentUser);
       if (!identity || isDefaultGuestIdentity(identity)) return [];
-      const aliases = new Set([identity]);
+      const currentRole = normalizePortalRole(state.activePortal || state.currentUser?.role);
       return (Array.isArray(state.notifications) ? state.notifications : []).filter(n => {
-        const rec = String(n?.recipient || '').trim().toLowerCase();
-        return rec && (aliases.has(rec) || rec === 'all');
+        if (!n) return false;
+        const nKey = String(n.notifKey || '');
+        const nTitle = String(n.title || '');
+        if (nKey.startsWith('notif_adm_') || /^\[PgHub Alert\]/i.test(nTitle)) return false;
+        const rec = String(n.recipient || '').trim().toLowerCase();
+        if (!rec || rec === 'all' || rec !== identity) return false;
+        const inferredRole = n.targetRole ? normalizePortalRole(n.targetRole) : inferNotificationRole(nKey, nTitle);
+        if (inferredRole === 'admin') return false;
+        if (inferredRole && inferredRole !== currentRole) return false;
+        return true;
       });
     }
 
@@ -5222,24 +6451,19 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       const unreadCount = myNotifs.filter(n => !n.read && !n.readAt).length;
 
       if (headerBadge) {
-        if (loggedIn && unreadCount > 0) {
-          headerBadge.innerText = unreadCount > 99 ? '99+' : String(unreadCount);
-          headerBadge.classList.remove('hidden');
-        } else {
-          headerBadge.classList.add('hidden');
-        }
+        headerBadge.innerText = '';
+        headerBadge.classList.toggle('hidden', !(loggedIn && unreadCount > 0));
       }
 
       if (adminBadge) {
         const unreadAdminNotifs = Array.isArray(state.notifications)
-          ? state.notifications.filter(n => !n.read && !n.readAt).length
+          ? state.notifications.filter(n => {
+              const isAdm = String(n?.notifKey || '').startsWith('notif_adm_') || n?.targetRole === 'admin';
+              return isAdm && !n.read && !n.readAt;
+            }).length
           : 0;
-        if (unreadAdminNotifs > 0) {
-          adminBadge.innerText = unreadAdminNotifs > 99 ? '99+' : String(unreadAdminNotifs);
-          adminBadge.classList.remove('hidden');
-        } else {
-          adminBadge.classList.add('hidden');
-        }
+        adminBadge.innerText = '';
+        adminBadge.classList.toggle('hidden', !(unreadAdminNotifs > 0));
       }
     }
 
@@ -5253,10 +6477,9 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       if (emailEl) emailEl.innerText = identity;
 
       const notifs = getCurrentUserNotifications();
-      const unread = notifs.filter(n => !n.read && !n.readAt).length;
       if (summaryEl) {
         summaryEl.innerText = notifs.length
-          ? `${notifs.length} notification${notifs.length === 1 ? '' : 's'} (${unread} unread)`
+          ? `${notifs.length} account notification${notifs.length === 1 ? '' : 's'} · All marked read`
           : 'You are all caught up.';
       }
 
@@ -5272,7 +6495,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
           <div class="notif-card ${n.isWarning ? 'warning' : ''}" style="${isUnread ? 'border-left:4px solid var(--primary); background:#f8fafc;' : ''}">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
               <strong style="display:block; font-size:0.9rem; color:${n.isWarning ? 'var(--danger)' : 'var(--text)'}">${escapeHtml(n.title)}</strong>
-              ${isUnread ? '<span class="badge badge-info" style="font-size:0.65rem; padding:2px 6px;">New</span>' : ''}
+              ${isUnread ? '<span class="badge badge-info" style="font-size:0.65rem; padding:2px 6px;">New</span>' : '<span style="font-size:0.68rem; color:var(--muted);">Read</span>'}
             </div>
             <p style="font-size:0.84rem; margin-top:4px; color:#334155;">${escapeHtml(n.msg)}</p>
             <small style="color:var(--muted); font-size:0.74rem; display:block; margin-top:4px;">Received: ${escapeHtml(n.date)}</small>
@@ -5286,35 +6509,59 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         openAuthPage();
         return;
       }
+      markAllNotificationsRead({ silentRenderModal: true });
       renderNotificationsModal();
       openModal('modal-notifications');
       void loadNotificationsFromApi();
     }
 
-    function markAllNotificationsRead() {
+    function markAllNotificationsRead(opts = {}) {
       const identity = getAccountIdentity(state.currentUser);
       if (!identity) return;
-      const aliases = new Set([identity]);
-      state.notifications.forEach(n => {
-        const rec = String(n?.recipient || '').trim().toLowerCase();
-        if (aliases.has(rec) || rec === 'all') {
+      const currentRole = normalizePortalRole(state.activePortal || state.currentUser?.role);
+      const nowIso = new Date().toISOString();
+      let changed = false;
+      (Array.isArray(state.notifications) ? state.notifications : []).forEach(n => {
+        if (!n) return;
+        const nKey = String(n.notifKey || '');
+        const nTitle = String(n.title || '');
+        if (nKey.startsWith('notif_adm_') || /^\[PgHub Alert\]/i.test(nTitle)) return;
+        const rec = String(n.recipient || '').trim().toLowerCase();
+        if (!rec || rec !== identity) return;
+        const inferredRole = n.targetRole ? normalizePortalRole(n.targetRole) : inferNotificationRole(nKey, nTitle);
+        if (inferredRole && inferredRole !== currentRole) return;
+        if (!n.read || !n.readAt) {
           n.read = true;
-          n.readAt = n.readAt || new Date().toISOString();
+          n.readAt = n.readAt || nowIso;
+          changed = true;
         }
       });
-      saveState();
+      if (changed) {
+        saveState();
+      }
       updateNotificationsUI();
-      renderNotificationsModal();
-      void syncDb('mark_notifications_read', { email: identity });
+      if (!opts.silentRenderModal) {
+        renderNotificationsModal();
+      }
+      if (changed) {
+        void syncDb('mark_notifications_read', { email: identity });
+      }
     }
 
     function clearUserNotifications() {
       const identity = getAccountIdentity(state.currentUser);
       if (!identity) return;
-      const aliases = new Set([identity]);
+      const currentRole = normalizePortalRole(state.activePortal || state.currentUser?.role);
       state.notifications = state.notifications.filter(n => {
-        const rec = String(n?.recipient || '').trim().toLowerCase();
-        return !aliases.has(rec);
+        if (!n) return false;
+        const nKey = String(n.notifKey || '');
+        if (nKey.startsWith('notif_adm_') || n.targetRole === 'admin') return true;
+        const rec = String(n.recipient || '').trim().toLowerCase();
+        const inferredRole = n.targetRole ? normalizePortalRole(n.targetRole) : inferNotificationRole(nKey, n.title);
+        if (rec === identity && (!inferredRole || inferredRole === currentRole)) {
+          return false;
+        }
+        return true;
       });
       saveState();
       updateNotificationsUI();
@@ -5332,19 +6579,28 @@ import { supabase, supabaseConfigured } from "./supabase.js";
 
     function markAdminNotificationsRead() {
       const nowIso = new Date().toISOString();
+      let changed = false;
       if (Array.isArray(state.notifications)) {
         state.notifications.forEach(n => {
-          n.read = true;
-          n.readAt = n.readAt || nowIso;
+          const isAdm = String(n?.notifKey || '').startsWith('notif_adm_') || n?.targetRole === 'admin';
+          if (isAdm && (!n.read || !n.readAt)) {
+            n.read = true;
+            n.readAt = n.readAt || nowIso;
+            changed = true;
+          }
         });
       }
-      saveState();
+      if (changed) {
+        saveState();
+      }
       updateNotificationsUI();
       renderAdminNotifications();
-      void syncDb('mark_notifications_read', {
-        email: getAccountIdentity(state.currentUser),
-        allAdmin: true
-      });
+      if (changed) {
+        void syncDb('mark_notifications_read', {
+          email: getAccountIdentity(state.currentUser),
+          allAdmin: true
+        });
+      }
     }
 
     function renderAdminNotifications() {
@@ -5397,16 +6653,20 @@ import { supabase, supabaseConfigured } from "./supabase.js";
                 <span>Room Rent${discPct > 0 ? ` (${discPct}% 1st-Time Discount Applied)` : ''}:</span>
                 <strong style="color:#047857;">₹${baseAmount.toLocaleString('en-IN')}${discPct > 0 ? ` <s style="color:#94a3b8;font-weight:500;">₹${origRent.toLocaleString('en-IN')}</s>` : ''}</strong>
               </div>
-              <div style="display:flex; justify-content:space-between;">
+              <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
                 <span>Brokerage &amp; Platform Fee:</span>
                 <strong style="color:#047857;">₹${platformFee.toLocaleString('en-IN')} (Zero Fee)</strong>
+              </div>
+              <div style="display:flex; justify-content:space-between; font-size:0.75rem; color:#065f46; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:6px; padding:5px 8px; margin-top:4px; font-weight:700;">
+                <span>Owner Payout (Razorpay):</span>
+                <span>100% Direct &amp; Instant to PG Owner</span>
               </div>
             </div>
           `;
         } else if (addonAmount > 0) {
-          breakdownEl.innerHTML = `<p style="font-size:0.8rem; color:var(--muted);">Listing plan (Launching Offer): ₹${baseAmount.toLocaleString('en-IN')} &nbsp; + &nbsp; Feature On add-on: ₹${addonAmount.toLocaleString('en-IN')}</p>`;
+          breakdownEl.innerHTML = `<p style="font-size:0.8rem; color:var(--muted);">Listing plan (Christmas &amp; Launch Offer): ₹${baseAmount.toLocaleString('en-IN')} &nbsp; + &nbsp; Feature On add-on: ₹${addonAmount.toLocaleString('en-IN')}</p>`;
         } else if (config.category === 'owner') {
-          breakdownEl.innerHTML = `<p style="font-size:0.8rem; color:#047857; font-weight:600;">PG Owner Launching Offer: ₹${baseAmount.toLocaleString('en-IN')}</p>`;
+          breakdownEl.innerHTML = `<p style="font-size:0.8rem; color:#047857; font-weight:600;">Christmas &amp; Launch Offer: ₹${baseAmount.toLocaleString('en-IN')}</p>`;
         } else {
           breakdownEl.innerHTML = '';
         }
@@ -5529,7 +6789,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         const platformFee = isResidentPmt ? Number(pmt.platformFee ?? 0) : amountINR;
         const roomFee = isResidentPmt ? Number(pmt.baseAmount || Math.max(0, amountINR - platformFee)) : 0;
         const ownerPayout = isResidentPmt ? roomFee : 0;
-        const ownerEmail = pmt.ownerId || (isResidentPmt ? 'DarkGenisisApex@gmail.com' : getAccountIdentity(state.currentUser));
+        const ownerEmail = pmt.ownerId || (isResidentPmt ? 'tnpghub@gmail.com' : getAccountIdentity(state.currentUser));
         const paymentRecord = {
           id: txId,
           bookingRef: pmt.bookingId || null,
@@ -5552,7 +6812,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
           method: methodType,
           date: new Date().toISOString().split('T')[0],
           status: pmt.residentDetails ? 'Paid & Confirmed' : 'Success',
-          payoutStatus: isResidentPmt ? 'Room Fee -> PG Owner | Zero Brokerage · ₹0 Platform Fee' : 'Retained by PgHub'
+          payoutStatus: isResidentPmt ? 'Direct Instant Payout -> PG Owner via Razorpay (₹0 Platform Fee)' : 'Retained by PgHub'
         };
         state.payments.unshift(paymentRecord);
 
@@ -5585,13 +6845,26 @@ import { supabase, supabaseConfigured } from "./supabase.js";
               roomFeeInr: orderRoomFee,
               platformFeeInr: orderPlatformFee,
               ownerEmail: pmt.ownerId || '',
-              feeLabel: pmt.feeLabel || 'Launch Offer'
+              feeLabel: pmt.feeLabel || 'Direct Instant Owner Payout (₹0 Fee)'
             },
+            ...(isResidentOrder && pmt.ownerRazorpayAccountId && String(pmt.ownerRazorpayAccountId).startsWith('acc_') ? {
+              transfers: [{
+                account: String(pmt.ownerRazorpayAccountId).trim(),
+                amount: Math.round(orderRoomFee * 100),
+                currency: 'INR',
+                on_hold: false,
+                notes: {
+                  property: String(pmt.property || '').slice(0, 120),
+                  owner_email: String(pmt.ownerId || '').slice(0, 120),
+                  fee_model: '0_platform_fee_direct_instant_payout'
+                }
+              }]
+            } : {}),
             notes: {
               purpose: pmt.purpose || 'PgHub Payment',
               room_fee_inr: String(orderRoomFee),
               platform_fee_inr: String(orderPlatformFee),
-              fee_label: 'Launch Offer'
+              fee_label: isResidentOrder ? 'Zero Brokerage / Direct Instant PG Owner Payout' : 'Launch Offer'
             }
           })
         });
@@ -5899,15 +7172,12 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       switchPortal('owner');
       navigateOwner('dash');
       if (isSupabaseConfigured() && state.supabaseSession?.user?.id) {
-        try {
-          await supabaseClient.from('profiles').update({ role: 'owner', owner_applied_at: new Date().toISOString() }).eq('id', state.supabaseSession.user.id);
-        } catch (_) {}
+        persistOwnerRoleProfile(state.supabaseSession.user.id, state.currentUser?.email);
       }
     }
 
     function completeOwnerPortalEntry(ownerUser) {
-      sessionStorage.removeItem('pghub_oauth_intended_role');
-      localStorage.removeItem('pghub_oauth_intended_role');
+      clearOAuthIntendedRole();
       setCurrentUser({ ...ownerUser, role: 'owner' });
       saveState();
       document.getElementById('auth-page')?.classList.add('hidden');
@@ -5916,12 +7186,11 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       switchPortal('owner');
       navigateOwner('dash');
       if (isSupabaseConfigured() && state.supabaseSession?.user?.id) {
-        supabaseClient
-          .from('profiles')
-          .update({ role: 'owner' })
-          .eq('id', state.supabaseSession.user.id)
-          .then(() => {})
-          .catch(() => {});
+        void persistOwnerRoleProfile(state.supabaseSession.user.id, ownerUser?.email || state.currentUser?.email)
+          .then(() => syncAccountStateFromDb(state.currentUser));
+      } else if (ownerUser?.email && !isDefaultGuestIdentity(ownerUser.email)) {
+        void syncDb('sync_owner_profile', { email: ownerUser.email, name: ownerUser.name || '', phone: ownerUser.phone || '' })
+          .then(() => syncAccountStateFromDb(state.currentUser));
       }
       const pendingAction = state.pendingAuthAction;
       state.pendingAuthAction = null;
@@ -6015,7 +7284,15 @@ import { supabase, supabaseConfigured } from "./supabase.js";
 
       if (isSupabaseConfigured()) {
         try {
-          const { data, error } = await supabaseClient.auth.signUp({ email, password });
+          setOAuthIntendedRole('owner');
+          const { data, error } = await supabaseClient.auth.signUp({
+            email,
+            password,
+            options: {
+              emailRedirectTo: getAuthRedirectUrl('owner'),
+              data: { intended_role: 'owner', role: 'owner' }
+            }
+          });
           if (error) {
             const msg = String(error.message || '').toLowerCase();
             if (statusEl) {
@@ -6057,7 +7334,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
 
       // Offline fallback (only when Supabase is not configured)
       const ownerEmail = email.toLowerCase();
-      state.notifications.unshift({ id: Date.now(), recipient: ownerEmail, title: 'Owner Account Created', msg: `Welcome! Your PG Owner account has been created. Start listing your properties.`, date: new Date().toISOString().split('T')[0], isWarning: false });
+      state.notifications.unshift({ id: Date.now(), recipient: ownerEmail, targetRole: 'owner', title: 'Owner Account Created', msg: `Welcome! Your PG Owner account has been created. Start listing your properties.`, date: new Date().toISOString().split('T')[0], isWarning: false });
       completeOwnerPortalEntry({ email: ownerEmail, name: ownerEmail.split('@')[0], role: 'owner', localSession: true });
     }
 
@@ -6129,15 +7406,11 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       window.history.replaceState(window.history.state, '', url.toString());
     }
 
-    function getAuthRedirectUrl() {
+    function getAuthRedirectUrl(intendedRole = null) {
       const redirectUrl = new URL(window.location.href);
       redirectUrl.hash = '';
-      redirectUrl.searchParams.delete('code');
-      redirectUrl.searchParams.delete('error');
-      redirectUrl.searchParams.delete('error_code');
-      redirectUrl.searchParams.delete('error_description');
-      redirectUrl.searchParams.delete('portal');
-      return redirectUrl.toString();
+      redirectUrl.search = '';
+      return `${redirectUrl.origin}${redirectUrl.pathname || '/'}`;
     }
 
     function toggleResidentAuthMode(mode) {
@@ -6183,7 +7456,15 @@ import { supabase, supabaseConfigured } from "./supabase.js";
 
       if (isSupabaseConfigured()) {
         try {
-          const { data, error } = await supabaseClient.auth.signUp({ email, password });
+          setOAuthIntendedRole('user');
+          const { data, error } = await supabaseClient.auth.signUp({
+            email,
+            password,
+            options: {
+              emailRedirectTo: getAuthRedirectUrl('user'),
+              data: { intended_role: 'user', role: 'user' }
+            }
+          });
           if (error) {
             const msg = String(error.message || '').toLowerCase();
             setAuthStatus(
@@ -6449,12 +7730,10 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       setStatus('Redirecting to Google...');
       try {
         const intendedRole = isOwnerMode ? 'owner' : 'user';
-        pendingOAuthIntendedRole = intendedRole;
-        sessionStorage.setItem('pghub_oauth_intended_role', intendedRole);
-        localStorage.setItem('pghub_oauth_intended_role', intendedRole);
+        setOAuthIntendedRole(intendedRole);
         const { error } = await supabaseClient.auth.signInWithOAuth({
           provider: 'google',
-          options: { redirectTo: getAuthRedirectUrl() }
+          options: { redirectTo: getAuthRedirectUrl(intendedRole) }
         });
         if (error) throw error;
       } catch (error) {
@@ -6704,12 +7983,76 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       if (pendingAction) pendingAction();
     }
   
+    async function adminSendRenewalAttention(pgId) {
+      const target = findPgById(pgId);
+      if (!target) {
+        showAlert('Listing Not Found', 'Could not locate this PG property for renewal attention notification.');
+        return;
+      }
+      const exp = getListingExpiryInfo(target);
+      const contact = getOwnerContact(target);
+      const ownerRecipient = String(target.ownerId || contact.email || 'tnpghub@gmail.com').trim().toLowerCase();
+      const todayStr = new Date().toISOString().split('T')[0];
+      const notifObj = {
+        id: Date.now(),
+        notifKey: `notif_own_renewal_${String(target.id)}_${Date.now()}`,
+        recipient: ownerRecipient,
+        targetRole: 'owner',
+        title: `⏳ Renewal Attention Needed: ${target.title}`,
+        msg: `Your PG listing "${target.title}" is nearing its end of listing date (${exp.toStr} · ${exp.statusText}). Renew now under Owner Dashboard -> Your Listed Properties so it stays live on PgHub.`,
+        date: todayStr,
+        isWarning: true,
+        read: false
+      };
+      state.notifications.unshift(notifObj);
+      saveState();
+      updateNotificationsUI();
+
+      const res = await syncDb('admin_renewal_attention', {
+        adminEmail: getAccountIdentity(state.currentUser),
+        listingId: String(target.id),
+        propertyTitle: target.title,
+        ownerEmail: ownerRecipient,
+        endDateStr: exp.toStr,
+        statusText: exp.statusText,
+        notification: notifObj
+      });
+
+      const emailNote = res?.emailSent
+        ? `An urgent Renewal Attention email and dashboard alert were sent to ${ownerRecipient}.`
+        : `Dashboard alert saved for ${ownerRecipient}.${res?.emailError ? ` (Email note: ${res.emailError})` : ''}`;
+      showAlert('Renewal Attention Sent', `"${target.title}" expires on ${exp.toStr} (${exp.statusText}). ${emailNote}`);
+    }
+
+    async function testAdminSmtpDelivery() {
+      const statusEl = document.getElementById('admin-smtp-status-text');
+      const btn = document.getElementById('btn-admin-test-smtp');
+      if (btn) btn.disabled = true;
+      if (statusEl) statusEl.innerText = 'Sending live test email via Gmail SMTP to tnpghub@gmail.com...';
+      try {
+        const res = await syncDb('admin_test_smtp', {
+          adminEmail: getAccountIdentity(state.currentUser),
+          toEmail: 'tnpghub@gmail.com'
+        });
+        if (res?.ok) {
+          if (statusEl) statusEl.innerHTML = `<span style="color:#047857; font-weight:700;">Verified! Test email delivered to ${escapeHtml(res.targetEmail || 'tnpghub@gmail.com')}.</span>`;
+          showAlert('SMTP Email Delivered', `Live test email was successfully sent from ${res.smtpUser || 'tnpghub@gmail.com'} to ${res.targetEmail || 'tnpghub@gmail.com'}.`);
+        } else {
+          const errText = res?.error || 'Check SMTP_USER, SMTP_PASS (16-char Google App Password without spaces), and redeploy Netlify Functions.';
+          if (statusEl) statusEl.innerHTML = `<span style="color:#b91c1c; font-weight:700;">Email check failed: ${escapeHtml(errText)}</span>`;
+          showAlert('SMTP Check Failed', errText);
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
 // Export all functions explicitly to window for HTML event handlers
 const allExportedFunctions = {
-  applyListingFilters, clearUserNotifications, closeAuthPage, closeModal, closeTermsModal, closePrivacyModal,
+  applyListingFilters, browseTamilNaduCity, clearUserNotifications, closeAuthPage, closeModal, closeTermsModal, closePrivacyModal,
   confirmAdminHideProperty, confirmTermsAndOpenAddPg,
-  downloadPdfInvoice,
-  filterResidentReviews, findNearMePgs, handleFeedbackSubmit, handleHeaderAuthClick, handleHeaderOwnerClick,
+  downloadPdfInvoice, adminSendRenewalAttention, testAdminSmtpDelivery,
+  filterOwnerReviews, filterResidentReviews, findNearMePgs, handleFeedbackSubmit, handleHeaderAuthClick, handleHeaderOwnerClick,
   handleLoginSubmit, handleMultiImageUpload, handleOwnerAddPgSubmit, handleOwnerAuthSubmit,
   handleOwnerFeedbackSubmit, handleResidentEmailPasswordLogin, handleResidentRegister, handleSignOut,
   initiateUserBookingPayment, markAllNotificationsRead, moveDetailImage, moveCardImage, navigateOwner, navigateUser,

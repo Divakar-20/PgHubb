@@ -19,6 +19,10 @@ function razorpayDevMiddleware() {
           req.url = "/terms.html";
           return next();
         }
+        if (req.method === "GET" && (url === "/demo-pdf" || url === "/demo-receipt")) {
+          req.url = "/sample_invoice_preview.html";
+          return next();
+        }
         const isDbSyncGet = req.method === "GET" && url === "/api/db-sync";
         const isApiPost = req.method === "POST" && (
           url === "/api/create-order" ||
@@ -49,6 +53,12 @@ function razorpayDevMiddleware() {
                   ? dbSyncHandler
                   : adminVerifyHandler;
             const result = await handler(event);
+            let parsedAction = url === "/api/db-sync" ? (parsedUrl.searchParams.get("action") || "GET") : url;
+            try {
+              if (rawBody) parsedAction = JSON.parse(rawBody).action || parsedAction;
+            } catch (_) {}
+            const logPreview = (result.statusCode || 200) >= 400 ? ` -> ${String(result.body || "").slice(0, 220)}` : "";
+            console.log(`[vite-api] ${req.method} ${url} (${parsedAction}) => ${result.statusCode || 200}${logPreview}`);
             res.statusCode = result.statusCode || 200;
             res.setHeader("Content-Type", "application/json");
             res.end(result.body);
