@@ -1,14 +1,27 @@
+# Confidential environment secrets & credentials (NEVER commit or expose publicly)
 .env
 .env.*
 !.env.example
-node_modules/
-# dist/
-.netlify/
-# .gitignore
 *.csv
 rzp-key.csv
+*.key
+*.pem
+*.p12
+*.pfx
 
+# Local CLI, Supabase temp, & tooling state
+.netlify/
+supabase/.temp/
+.agents/
+.claude/
+node_modules/
+
+# Local test scratch & logs
 scratch/
 scratch
-
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+# dist/
 sample_invoice_preview.html
