@@ -11,6 +11,25 @@
   NETLIFY_DRAWER_ENABLED = "false"
   NETLIFY_USE_DRAWER = "false"
 
+# Canonical redirect from default Netlify subdomain to primary custom domain
+[[redirects]]
+  from = "https://pghubb.netlify.app/*"
+  to = "https://pghub.dgatech.website/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "http://pghubb.netlify.app/*"
+  to = "https://pghub.dgatech.website/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "https://main--pghubb.netlify.app/*"
+  to = "https://pghub.dgatech.website/:splat"
+  status = 301
+  force = true
+
 # Razorpay & PgHub API routes → Netlify Functions
 [[redirects]]
   from = "/api/create-order"
@@ -63,6 +82,72 @@
   to = "/sample_invoice_preview.html"
   status = 200
 
+# Tamil Nadu SEO landing pages (before SPA catch-all)
+[[redirects]]
+  from = "/pg-near-me"
+  to = "/pg-near-me.html"
+  status = 200
+
+[[redirects]]
+  from = "/pg-in-chennai"
+  to = "/pg-in-chennai.html"
+  status = 200
+
+[[redirects]]
+  from = "/pg-in-coimbatore"
+  to = "/pg-in-coimbatore.html"
+  status = 200
+
+[[redirects]]
+  from = "/pg-in-madurai"
+  to = "/pg-in-madurai.html"
+  status = 200
+
+[[redirects]]
+  from = "/pg-in-trichy"
+  to = "/pg-in-trichy.html"
+  status = 200
+
+[[redirects]]
+  from = "/pg-near-me/"
+  to = "/pg-near-me"
+  status = 301
+
+[[redirects]]
+  from = "/pg-in-chennai/"
+  to = "/pg-in-chennai"
+  status = 301
+
+[[redirects]]
+  from = "/pg-in-coimbatore/"
+  to = "/pg-in-coimbatore"
+  status = 301
+
+[[redirects]]
+  from = "/pg-in-madurai/"
+  to = "/pg-in-madurai"
+  status = 301
+
+[[redirects]]
+  from = "/pg-in-trichy/"
+  to = "/pg-in-trichy"
+  status = 301
+
+[[redirects]]
+  from = "/privacy/"
+  to = "/privacy"
+  status = 301
+
+[[redirects]]
+  from = "/terms/"
+  to = "/terms"
+  status = 301
+
+[[redirects]]
+  from = "/sitemap.xml/"
+  to = "/sitemap.xml"
+  status = 301
+
 # SPA fallback — must be last
 [[redirects]]
   from = "/*"
@@ -75,6 +160,23 @@
   [headers.values]
     Content-Type = "application/xml; charset=utf-8"
     Cache-Control = "public, max-age=300"
+
+[[headers]]
+  for = "/sitemap.xsl"
+  [headers.values]
+    Content-Type = "text/xsl; charset=utf-8"
+    Cache-Control = "public, max-age=300"
+
+[[headers]]
+  for = "/favicon.ico"
+  [headers.values]
+    Content-Type = "image/x-icon"
+    Cache-Control = "public, max-age=86400"
+
+[[headers]]
+  for = "/vendor/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
 
 [[headers]]
   for = "/robots.txt"

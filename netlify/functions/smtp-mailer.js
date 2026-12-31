@@ -153,9 +153,12 @@ function sanitizeHeader(val) {
   return String(val || "").replace(/[\r\n]+/g, " ").trim();
 }
 
-export async function sendSmtpEmail({ to, subject, text, from }) {
+/** Send 1 or more emails sequentially over a single authenticated SMTP TLS session. */
+export async function sendSmtpBatch(messages) {
+  const list = (Array.isArray(messages) ? messages : [messages]).filter(Boolean);
+  if (list.length === 0) return [];
   if (!isSmtpConfigured()) {
-    return { sent: false, skipped: true, reason: "SMTP not configured" };
+    return list.map(() => ({ sent: false, skipped: true, reason: "SMTP not configured" }));
   }
 
   const host = (process.env.SMTP_HOST || "smtp.gmail.com").trim();
@@ -164,13 +167,9 @@ export async function sendSmtpEmail({ to, subject, text, from }) {
   const user = String(process.env.SMTP_USER || "tnpghub@gmail.com").trim();
   const pass = String(process.env.SMTP_PASS || "").replace(/\s+/g, "");
   const defaultSender = String(process.env.SMTP_FROM || user || "tnpghub@gmail.com").trim();
-  const fromAddr = sanitizeHeader(from || defaultSender);
-  const replyTo = sanitizeHeader(process.env.SMTP_REPLY_TO || defaultSender);
-  const toList = (Array.isArray(to) ? to : [to]).map(sanitizeHeader).filter(Boolean);
-  if (toList.length === 0) return { sent: false, skipped: true, reason: "No recipients" };
-
   const rejectUnauthorized = process.env.SMTP_ALLOW_SELF_SIGNED !== "true";
   let socket = null;
+  const results = list.map(() => ({ sent: false, error: "Not attempted" }));
 
   try {
     socket = await connectSocket({ host, port, useDirectTls, rejectUnauthorized });
@@ -203,53 +202,77 @@ export async function sendSmtpEmail({ to, subject, text, from }) {
       await sendCommand(socket, Buffer.from(pass, "utf8").toString("base64"), 235);
     }
 
-    const envelopeFrom = (fromAddr.match(/<([^>]+)>/)?.[1] || user).trim();
-    await sendCommand(socket, `MAIL FROM:<${envelopeFrom}>`, 250);
-    for (const rcpt of toList) {
-      const addr = (rcpt.match(/<([^>]+)>/)?.[1] || rcpt).trim();
-      await sendCommand(socket, `RCPT TO:<${addr}>`, [250, 251]);
-    }
+    for (let idx = 0; idx < list.length; idx++) {
+      const msg = list[idx];
+      const toList = (Array.isArray(msg.to) ? msg.to : [msg.to]).map(sanitizeHeader).filter(Boolean);
+      if (toList.length === 0) {
+        results[idx] = { sent: false, skipped: true, reason: "No recipients" };
+        continue;
+      }
+      const fromAddr = sanitizeHeader(msg.from || defaultSender);
+      const replyTo = sanitizeHeader(msg.replyTo || process.env.SMTP_REPLY_TO || defaultSender);
+      const envelopeFrom = (fromAddr.match(/<([^>]+)>/)?.[1] || user).trim();
 
-    await sendCommand(socket, "DATA", 354);
+      try {
+        if (idx > 0) {
+          await sendCommand(socket, "RSET", 250);
+        }
+        await sendCommand(socket, `MAIL FROM:<${envelopeFrom}>`, 250);
+        for (const rcpt of toList) {
+          const addr = (rcpt.match(/<([^>]+)>/)?.[1] || rcpt).trim();
+          await sendCommand(socket, `RCPT TO:<${addr}>`, [250, 251]);
+        }
+        await sendCommand(socket, "DATA", 354);
 
-    const encodedSubject = `=?UTF-8?B?${Buffer.from(sanitizeHeader(subject), "utf8").toString("base64")}?=`;
-    const bodyLines = String(text || "")
-      .replace(/\r?\n/g, "\r\n")
-      .split("\r\n")
-      .map((line) => (line.startsWith(".") ? "." + line : line))
-      .join("\r\n");
+        const encodedSubject = `=?UTF-8?B?${Buffer.from(sanitizeHeader(msg.subject), "utf8").toString("base64")}?=`;
+        const bodyLines = String(msg.text || "")
+          .replace(/\r?\n/g, "\r\n")
+          .split("\r\n")
+          .map((line) => (line.startsWith(".") ? "." + line : line))
+          .join("\r\n");
 
-    const message = [
-      `From: PgHub Tamilnadu <${envelopeFrom}>`,
-      `Reply-To: ${replyTo}`,
-      `To: ${toList.join(", ")}`,
-      `Subject: ${encodedSubject}`,
-      `Date: ${new Date().toUTCString()}`,
-      `MIME-Version: 1.0`,
-      `Content-Type: text/plain; charset=utf-8`,
-      `Content-Transfer-Encoding: 8bit`,
-      ``,
-      bodyLines,
-      `.`
-    ].join("\r\n");
+        const rawMsg = [
+          `From: PgHub Tamilnadu <${envelopeFrom}>`,
+          `Reply-To: ${replyTo}`,
+          `To: ${toList.join(", ")}`,
+          `Subject: ${encodedSubject}`,
+          `Date: ${new Date().toUTCString()}`,
+          `MIME-Version: 1.0`,
+          `Content-Type: text/plain; charset=utf-8`,
+          `Content-Transfer-Encoding: 8bit`,
+          ``,
+          bodyLines,
+          `.`
+        ].join("\r\n");
 
-    const dataRespPromise = readSmtpResponse(socket);
-    socket.write(message + "\r\n");
-    const dataResp = await dataRespPromise;
-    if (dataResp.code !== 250) {
-      throw new Error(`SMTP DATA failed: ${dataResp.code} ${dataResp.message}`);
+        const dataRespPromise = readSmtpResponse(socket);
+        socket.write(rawMsg + "\r\n");
+        const dataResp = await dataRespPromise;
+        if (dataResp.code !== 250) {
+          throw new Error(`SMTP DATA failed: ${dataResp.code} ${dataResp.message}`);
+        }
+        results[idx] = { sent: true, to: toList };
+      } catch (itemErr) {
+        results[idx] = { sent: false, error: itemErr?.message || String(itemErr), to: toList };
+      }
     }
 
     try {
       await sendCommand(socket, "QUIT", [221, 250]);
     } catch (_) {}
 
-    return { sent: true };
+    return results;
   } catch (err) {
-    return { sent: false, error: err?.message || String(err) };
+    const connErr = err?.message || String(err);
+    return results.map((r) => (r.sent ? r : { sent: false, error: connErr }));
   } finally {
     try {
       socket?.destroy();
     } catch (_) {}
   }
+}
+
+export async function sendSmtpEmail(opts) {
+  const [res] = await sendSmtpBatch([opts]);
+  return res || { sent: false, error: "Empty SMTP batch response" };
 }

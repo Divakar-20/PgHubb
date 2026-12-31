@@ -99,12 +99,8 @@
       document.addEventListener('DOMContentLoaded', clean);
     })();
   </script>
-  <!-- Lucide Icons & jsPDF Engine -->
-  <script src="https://unpkg.com/lucide@latest"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <!-- Razorpay Standard Checkout SDK -->
-  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <!-- Self-hosted Lucide Icons (deferred; zero third-party redirect/failure risk) -->
+  <script defer src="/vendor/lucide.min.js"></script>
   <style>
     :root {
       --primary: #4f46e5;
@@ -591,82 +587,37 @@
       .footer-grid { grid-template-columns: 1fr; gap: 18px; }
     }
 
-    /* ==================== CHRISTMAS THEME & SNOWFALL ==================== */
-    #christmas-snow-container {
+    /* ==================== NEW YEAR & CRACKER CELEBRATION ==================== */
+    #newyear-celebration-layer {
       position: fixed;
       inset: 0;
       pointer-events: none;
-      z-index: 9999;
+      z-index: 9998;
       overflow: hidden;
     }
-    .snowflake {
+    #newyear-fireworks-canvas {
       position: absolute;
-      top: -24px;
-      color: #ffffff;
-      text-shadow: 0 1px 4px rgba(15, 23, 42, 0.35);
-      user-select: none;
-      will-change: transform;
-      animation: snowfall linear infinite;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      display: block;
     }
-    @keyframes snowfall {
-      0% {
-        transform: translate3d(0, -5vh, 0) rotate(0deg);
-      }
-      50% {
-        transform: translate3d(18px, 50vh, 0) rotate(180deg);
-      }
-      100% {
-        transform: translate3d(-12px, 105vh, 0) rotate(360deg);
-      }
+    @keyframes nyBannerGlow {
+      0%, 100% { box-shadow: 0 10px 24px -6px rgba(30, 27, 75, 0.38), 0 0 0 0 rgba(250, 204, 21, 0.2); }
+      50% { box-shadow: 0 12px 28px -4px rgba(55, 48, 163, 0.45), 0 0 18px 2px rgba(250, 204, 21, 0.32); }
+    }
+    @keyframes nyIconCelebrate {
+      0%, 100% { transform: scale(1) rotate(-4deg); }
+      50% { transform: scale(1.12) rotate(5deg); }
     }
     @media (prefers-reduced-motion: reduce) {
-      #christmas-snow-container,
-      .christmas-top-bell,
-      .christmas-side-prop { display: none !important; }
+      #newyear-celebration-layer { display: none !important; }
+      .newyear-offer-banner,
+      .newyear-hero-icon { animation: none !important; }
     }
-    .christmas-top-bell {
-      position: fixed;
-      top: 6px;
-      z-index: 9998;
-      pointer-events: none;
-      font-size: 2rem;
-      line-height: 1;
-      transform-origin: top center;
-      filter: drop-shadow(0 3px 6px rgba(15, 23, 42, 0.35));
-      animation: bellSway 2.6s ease-in-out infinite;
-    }
-    .christmas-top-bell.right { right: 14px; }
-    @keyframes bellSway {
-      0%, 100% { transform: rotate(-10deg); }
-      50% { transform: rotate(10deg); }
-    }
-    .christmas-side-prop {
-      position: fixed;
-      bottom: 16px;
-      z-index: 9998;
-      pointer-events: none;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 2px;
-      user-select: none;
-      filter: drop-shadow(0 6px 12px rgba(15, 23, 42, 0.35));
-      animation: holidayBob 3.4s ease-in-out infinite;
-    }
-    .christmas-side-prop.left { left: 12px; }
-    .christmas-side-prop.right { right: 12px; animation-delay: -1.7s; }
-    .christmas-side-prop .prop-main { font-size: 4.2rem; line-height: 1; }
-    .christmas-side-prop .prop-sub { font-size: 1.5rem; line-height: 1; margin-top: -6px; }
-    @keyframes holidayBob {
-      0%, 100% { transform: translateY(0); }
-      50% { transform: translateY(-7px); }
-    }
-    @media (max-width: 1280px) {
-      .christmas-side-prop { display: none !important; }
-      .christmas-top-bell { font-size: 1.45rem; top: 4px; }
-    }
-    .christmas-offer-banner {
-      background: linear-gradient(135deg, #7f1d1d 0%, #b91c1c 48%, #065f46 100%);
+    .newyear-offer-banner {
+      background: linear-gradient(135deg, #1e1b4b 0%, #3730a3 52%, #065f46 100%);
       color: #ffffff;
       border-radius: var(--radius);
       padding: 14px 20px;
@@ -676,19 +627,21 @@
       justify-content: space-between;
       gap: 14px;
       flex-wrap: wrap;
-      box-shadow: 0 10px 24px -6px rgba(153, 27, 27, 0.42);
-      border: 1.5px solid rgba(253, 224, 71, 0.6);
+      border: 1.5px solid rgba(253, 224, 71, 0.68);
+      animation: nyBannerGlow 3.2s ease-in-out infinite;
     }
-    .christmas-offer-banner strong { color: #fef08a; }
-    .christmas-tree-hero-icon {
-      font-size: 2.6rem;
+    .newyear-offer-banner strong { color: #fef08a; }
+    .newyear-hero-icon {
+      font-size: 2.35rem;
       line-height: 1;
       flex-shrink: 0;
-      filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.35));
+      display: inline-block;
+      filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.3));
+      animation: nyIconCelebrate 2.4s ease-in-out infinite;
     }
-    .christmas-offer-cta {
+    .newyear-offer-cta {
       background: linear-gradient(135deg, #fef08a, #facc15);
-      color: #7f1d1d;
+      color: #1e1b4b;
       border: none;
       border-radius: 10px;
       padding: 10px 18px;
@@ -699,7 +652,7 @@
       box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
       transition: transform 0.15s ease, box-shadow 0.15s ease;
     }
-    .christmas-offer-cta:hover {
+    .newyear-offer-cta:hover {
       transform: translateY(-1px);
       box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
     }
@@ -856,6 +809,7 @@
     (function () {
       var splashStart = Date.now();
       var splashDismissed = false;
+      var isCrawlerBot = /googlebot|google-inspectiontool|adsbot-google|storebot-google|mediapartners-google|bingbot|slurp|duckduckbot|baiduspider|yandex|petalbot|applebot|lighthouse/i.test((navigator && navigator.userAgent) || '');
       function dismissSplash() {
         if (splashDismissed) return;
         splashDismissed = true;
@@ -866,11 +820,20 @@
           if (el && el.parentNode) el.style.display = 'none';
         }, 420);
       }
+      if (isCrawlerBot) {
+        var botEl = document.getElementById('pghub-splash-loader');
+        if (botEl) {
+          botEl.classList.add('splash-fade-out');
+          botEl.style.display = 'none';
+        }
+        splashDismissed = true;
+      }
       window.__scheduleSplashHide = function () {
+        if (isCrawlerBot) { dismissSplash(); return; }
         var remaining = Math.max(0, 1000 - (Date.now() - splashStart));
         setTimeout(dismissSplash, remaining);
       };
-      setTimeout(dismissSplash, 1000);
+      if (!isCrawlerBot) setTimeout(dismissSplash, 1000);
     })();
   </script>
 
@@ -1122,38 +1085,31 @@
     </div>
   </div>
 
-  <!-- CHRISTMAS SNOWFALL, TOP BELL & SIDE PROPS -->
-  <div id="christmas-snow-container" aria-hidden="true"></div>
-  <div class="christmas-top-bell right" aria-hidden="true">🔔✨</div>
-  <div class="christmas-side-prop left" aria-hidden="true">
-    <span class="prop-main">🎄</span>
-    <span class="prop-sub">🎁</span>
-  </div>
-  <div class="christmas-side-prop right" aria-hidden="true">
-    <span class="prop-main">🎅</span>
-    <span class="prop-sub">⛄❄️</span>
+  <!-- NEW YEAR CRACKER BURST OVERLAY -->
+  <div id="newyear-celebration-layer" aria-hidden="true">
+    <canvas id="newyear-fireworks-canvas"></canvas>
   </div>
 
   <!-- MAIN CONTAINER -->
   <main id="root" class="container">
 
-    <!-- CHRISTMAS & LAUNCH OFFER BANNER -->
-    <div class="christmas-offer-banner" role="region" aria-label="Christmas and Launch Offer">
+    <!-- NEW YEAR & LAUNCH OFFER BANNER -->
+    <div class="newyear-offer-banner" role="region" aria-label="New Year and Launch Offer">
       <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; line-height:1.35;">
-        <span class="christmas-tree-hero-icon" aria-hidden="true">🎄</span>
+        <span class="newyear-hero-icon" aria-hidden="true">🎆🎉</span>
         <div>
           <div style="font-size:0.74rem; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; color:#fde047; margin-bottom:2px;">
-            🎅 Ho Ho Ho! Merry Christmas
+            ✨ Happy New Year! Wishing You a Wonderful Year Ahead
           </div>
           <div style="font-size:1.05rem; font-weight:800;">
-            Christmas &amp; Launch Offer: List your PG at <strong>₹0</strong> with <strong>FREE Featured Plan!</strong>
+            New Year &amp; Launch Offer: List your PG at <strong>₹0</strong> with <strong>FREE Featured Plan!</strong>
           </div>
           <div style="font-size:0.8rem; color:#f1f5f9; opacity:0.95; margin-top:2px;">
-            First 20 PG listings get Featured placement at zero cost &bull; Limited holiday slots!
+            First 20 PG listings get Featured placement at zero cost &bull; Limited New Year offer slots!
           </div>
         </div>
       </div>
-      <button type="button" class="christmas-offer-cta" onclick="handleHeaderOwnerClick()">Claim ₹0 Free Featured &rarr;</button>
+      <button type="button" class="newyear-offer-cta" onclick="handleHeaderOwnerClick()">Claim ₹0 Free Featured &rarr;</button>
     </div>
 
     <!-- ==================== USER PORTAL ==================== -->
@@ -1166,8 +1122,8 @@
               <div style="display:inline-flex; align-items:center; gap:6px; background:rgba(16,185,129,0.22); border:1px solid rgba(52,211,153,0.45); color:#ecfdf5; padding:4px 11px; border-radius:999px; font-size:0.78rem; font-weight:700;">
                 <i data-lucide="badge-check" style="width:14px;height:14px;"></i> No Brokerage &bull; ₹0 Platform Fee
               </div>
-              <div style="display:inline-flex; align-items:center; gap:6px; background:rgba(220,38,38,0.28); border:1px solid rgba(253,224,71,0.55); color:#fef08a; padding:4px 11px; border-radius:999px; font-size:0.78rem; font-weight:700;">
-                ❄️ Merry Christmas &bull; Christmas &amp; Launch Offer
+              <div style="display:inline-flex; align-items:center; gap:6px; background:rgba(217,119,6,0.28); border:1px solid rgba(253,224,71,0.55); color:#fef08a; padding:4px 11px; border-radius:999px; font-size:0.78rem; font-weight:700;">
+                ✨ New Year Offer &bull; New Year &amp; Launch Offer
               </div>
             </div>
             <h1>PgHub Tamilnadu &mdash; Verified PG Stays Near You</h1>
@@ -2007,6 +1963,21 @@
       </section>
     </div>
 
+    <noscript>
+      <section style="background:#ffffff; border:1px solid #cbd5e1; border-radius:12px; padding:20px; margin:20px 0;">
+        <h2>PgHub Tamilnadu — Verified PG Stays Across Tamil Nadu</h2>
+        <p>Explore zero-brokerage, ₹0 platform fee Paying Guest accommodations in Chennai, Coimbatore, Madurai, Trichy, Salem, Erode, and Vellore with transparent pricing and instant booking proofs.</p>
+        <p>
+          <a href="/pg-near-me">PG Near Me</a> |
+          <a href="/pg-in-chennai">PG in Chennai</a> |
+          <a href="/pg-in-coimbatore">PG in Coimbatore</a> |
+          <a href="/pg-in-madurai">PG in Madurai</a> |
+          <a href="/pg-in-trichy">PG in Trichy</a> |
+          <a href="/privacy">Privacy Policy</a> |
+          <a href="/terms">Terms of Service</a>
+        </p>
+      </section>
+    </noscript>
   </main>
 
   <!-- ==================== CUSTOM MODALS ==================== -->
@@ -2276,7 +2247,7 @@
           <ul style="margin-left: 20px; color: var(--muted); font-size: 0.84rem; display: grid; gap: 6px;">
             <li><strong>Authentic Pricing:</strong> Declared rent and deposit must match actual charges with no hidden fees.</li>
             <li><strong>Real Photos:</strong> Images must show actual rooms, beds, and bathroom cleanliness.</li>
-            <li><strong>Admin Audit &amp; Review:</strong> Under the <strong>Christmas &amp; Launch Offer (Prices Decreased)</strong>, 1-month listing is <strong>₹0</strong> (down from ₹49) and 3-month listing is <strong>₹9</strong> (down from ₹129), plus the first 20 listings get Featured placement free. All listings are reviewed by PgHub Admin before going live.</li>
+            <li><strong>Admin Audit &amp; Review:</strong> Under the <strong>New Year &amp; Launch Offer (Prices Decreased)</strong>, 1-month listing is <strong>₹0</strong> (down from ₹49) and 3-month listing is <strong>₹0</strong> (down from ₹129), plus the first 20 listings get Featured placement free. All listings are reviewed by PgHub Admin before going live.</li>
             <li><strong>Hygiene & Safety:</strong>  Hygiene Environment, Drinking water, and safety standards and measures.</li>
             <li><strong>Owner Authority:</strong> You confirm that you are the lawful owner or authorized property manager.</li>
           </ul>
@@ -2550,9 +2521,9 @@
 
             <!-- FEATURING ADD-ON -->
             <div style="margin-top:14px; padding-top:14px; border-top:1px dashed var(--border);">
-              <h4 style="margin-bottom:8px; font-size:0.9rem; display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><i data-lucide="star" style="width:15px;height:15px;color:#f59e0b;"></i> Feature On Add-on <span style="font-weight:400; font-size:0.78rem; color:var(--muted);">(First 20 Listings FREE &bull; Christmas &amp; Launch Offer)</span></h4>
-              <div id="christmas-free-featured-banner" style="background:#ecfdf5; border:1px solid #6ee7b7; border-left:4px solid #059669; border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:0.78rem; color:#065f46; font-weight:600;">
-                🎄 <strong>Ho Ho Ho! Merry Christmas &amp; Launch Offer:</strong> First 20 PG listings get <strong>Featured placement FREE (₹0)</strong>! <span id="free-featured-slots-badge"></span>
+              <h4 style="margin-bottom:8px; font-size:0.9rem; display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><i data-lucide="star" style="width:15px;height:15px;color:#f59e0b;"></i> Feature On Add-on <span style="font-weight:400; font-size:0.78rem; color:var(--muted);">(First 20 Listings FREE &bull; New Year &amp; Launch Offer)</span></h4>
+              <div id="newyear-free-featured-banner" style="background:#ecfdf5; border:1px solid #6ee7b7; border-left:4px solid #059669; border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:0.78rem; color:#065f46; font-weight:600;">
+                🎉 <strong>New Year &amp; Launch Offer:</strong> First 20 PG listings get <strong>Featured placement FREE (₹0)</strong>! <span id="free-featured-slots-badge"></span>
               </div>
               <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px;" id="featuring-plan-cards">
                 <div class="plan-card selected-feat" role="button" tabindex="0" data-feat="" onclick="selectFeaturingPlan('')" style="border:2px solid #f59e0b; border-radius:8px; padding:8px 10px; cursor:pointer; background:#fffbeb; box-shadow:0 0 0 3px rgba(245,158,11,0.18); user-select:none;">
@@ -2862,7 +2833,15 @@
           </div>
         </div>
         <div class="footer-col">
-          <h4>Legal</h4>
+          <h4>Tamil Nadu PG Guides</h4>
+          <div class="footer-links">
+            <a href="/pg-near-me">PGs Near Me</a>
+            <a href="/pg-in-chennai">PG in Chennai</a>
+            <a href="/pg-in-coimbatore">PG in Coimbatore</a>
+            <a href="/pg-in-madurai">PG in Madurai</a>
+            <a href="/pg-in-trichy">PG in Trichy</a>
+          </div>
+          <h4 style="margin-top:14px;">Legal</h4>
           <div class="footer-links">
             <a href="/privacy">Privacy Policy</a>
             <a href="/terms">Terms of Service</a>
@@ -2965,8 +2944,6 @@
 
   <!-- SCRIPT ENGINE -->
   <script type="module" src="/src/main.js"></script>
-  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6402233670583296"
-     crossorigin="anonymous"></script>
   
 </body>
 </html>

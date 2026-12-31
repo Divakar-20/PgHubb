@@ -1,17 +1,28 @@
 import { createClient } from "@supabase/supabase-js";
+export { createClient as createSupabaseClient };
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+const supabaseUrl = String(import.meta.env.VITE_SUPABASE_URL || "").trim();
+const supabasePublishableKey = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "").trim();
+const hasValidHttpUrl = /^https?:\/\/[^*\s]+$/i.test(supabaseUrl);
 
 export const supabaseConfigured = Boolean(
-  supabaseUrl && supabasePublishableKey && !supabasePublishableKey.includes("replace_me"),
+  hasValidHttpUrl &&
+    supabasePublishableKey &&
+    !supabasePublishableKey.includes("replace_me") &&
+    !supabasePublishableKey.startsWith("****"),
 );
 
-export const supabase = supabaseConfigured
-  ? createClient(supabaseUrl, supabasePublishableKey, {
+let clientInstance = null;
+if (supabaseConfigured) {
+  try {
+    clientInstance = createClient(supabaseUrl, supabasePublishableKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    })
-  : null;
+    });
+  } catch (err) {
+    console.warn("Supabase client initialization skipped:", err?.message || err);
+  }
+}
+export const supabase = clientInstance;
 
 export function getErrorMessage(error) {
   if (error?.code === "PGRST205" || error?.code === "42P01") {

@@ -11,16 +11,21 @@ function razorpayDevMiddleware() {
       server.middlewares.use(async (req, res, next) => {
         const parsedUrl = new URL(req.url || "/", "http://localhost");
         const url = parsedUrl.pathname;
-        if (req.method === "GET" && (url === "/privacy" || url === "/privacy-policy")) {
-          req.url = "/privacy.html";
-          return next();
-        }
-        if (req.method === "GET" && (url === "/terms" || url === "/terms-of-service")) {
-          req.url = "/terms.html";
-          return next();
-        }
-        if (req.method === "GET" && (url === "/demo-pdf" || url === "/demo-receipt")) {
-          req.url = "/sample_invoice_preview.html";
+        const staticPageMap = {
+          "/privacy": "/privacy.html",
+          "/privacy-policy": "/privacy.html",
+          "/terms": "/terms.html",
+          "/terms-of-service": "/terms.html",
+          "/demo-pdf": "/sample_invoice_preview.html",
+          "/demo-receipt": "/sample_invoice_preview.html",
+          "/pg-near-me": "/pg-near-me.html",
+          "/pg-in-chennai": "/pg-in-chennai.html",
+          "/pg-in-coimbatore": "/pg-in-coimbatore.html",
+          "/pg-in-madurai": "/pg-in-madurai.html",
+          "/pg-in-trichy": "/pg-in-trichy.html",
+        };
+        if (req.method === "GET" && staticPageMap[url]) {
+          req.url = staticPageMap[url];
           return next();
         }
         const isDbSyncGet = req.method === "GET" && url === "/api/db-sync";

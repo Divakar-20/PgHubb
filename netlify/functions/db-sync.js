@@ -11,7 +11,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import dns from "node:dns";
 import { createClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
-import { isSmtpConfigured, sendSmtpEmail } from "./smtp-mailer.js";
+import { isSmtpConfigured, sendSmtpBatch, sendSmtpEmail } from "./smtp-mailer.js";
 
 dns.setDefaultResultOrder("ipv4first");
 dotenv.config();
@@ -31,51 +31,68 @@ function getContactSupportEmail() {
   return cleanEmail(process.env.CONTACT_EMAIL || process.env.SMTP_FROM || "tnpghub@gmail.com");
 }
 
-/** Send email from tnpghub@gmail.com with a hard safety timeout and explicit error logging. */
-async function sendEmailLogged(opts, label = "email") {
-  const mailOpts = {
-    ...opts,
-    from: opts?.from || getContactSupportEmail() || "tnpghub@gmail.com"
-  };
+function getAdminInboxRecipients() {
+  const inboxTarget = cleanEmail(process.env.ADMIN_NOTIFY_EMAIL || getContactSupportEmail() || "tnpghub@gmail.com");
+  return Array.from(new Set([inboxTarget, "tnpghub@gmail.com"].filter(e => e && e.includes("@") && !e.endsWith("@pghub.com"))));
+}
+
+/** Send one or multiple emails sequentially over a single SMTP connection with logging. */
+async function sendEmailsBatchLogged(entries) {
+  const items = (Array.isArray(entries) ? entries : [entries]).filter(Boolean);
+  if (items.length === 0) return [];
+  const supportFrom = getContactSupportEmail() || "tnpghub@gmail.com";
+  const payloads = items.map((e) => ({
+    ...e,
+    from: e?.from || supportFrom
+  }));
   try {
-    const res = await Promise.race([
-      sendSmtpEmail(mailOpts),
-      new Promise(resolve => setTimeout(() => resolve({ sent: false, error: `SMTP ${label} timed out (>9s)` }), 9000))
+    const results = await Promise.race([
+      sendSmtpBatch(payloads),
+      new Promise(resolve => setTimeout(() => resolve(payloads.map((p) => ({ sent: false, error: `SMTP batch (${p.label || "email"}) timed out (>9s)` }))), 9000))
     ]);
-    if (!res || res.sent !== true) {
-      console.error(`[db-sync] SMTP FAILED (${label}):`, res?.reason || res?.error || "unknown error", "to:", mailOpts?.to);
-    }
-    return res || { sent: false, error: "Empty SMTP response" };
+    results.forEach((res, idx) => {
+      if (!res || res.sent !== true) {
+        console.error(`[db-sync] SMTP FAILED (${payloads[idx]?.label || `batch_${idx}`}):`, res?.reason || res?.error || "unknown error", "to:", payloads[idx]?.to);
+      }
+    });
+    return results;
   } catch (err) {
-    console.error(`[db-sync] SMTP EXCEPTION (${label}):`, err?.message || err);
-    return { sent: false, error: err?.message || String(err) };
+    console.error("[db-sync] SMTP BATCH EXCEPTION:", err?.message || err);
+    return payloads.map(() => ({ sent: false, error: err?.message || String(err) }));
   }
 }
 
-async function notifyAdminEvent(sb, { notifKey, title, bodyText, emailSubject, emailBody }) {
+/** Send email from tnpghub@gmail.com with a hard safety timeout and explicit error logging. */
+async function sendEmailLogged(opts, label = "email") {
+  const [res] = await sendEmailsBatchLogged([{ ...opts, label }]);
+  return res || { sent: false, error: "Empty SMTP response" };
+}
+
+function buildAdminNotifRow(notifKey, title, bodyText) {
   const adminEmail = getPrimaryAdminEmail();
-  const inboxTarget = cleanEmail(process.env.ADMIN_NOTIFY_EMAIL || getContactSupportEmail() || "tnpghub@gmail.com");
-  const emailRecipients = Array.from(new Set([inboxTarget, "tnpghub@gmail.com"].filter(e => e && e.includes("@") && !e.endsWith("@pghub.com"))));
-  const today = new Date().toISOString().split("T")[0];
-  const tasks = [];
+  if (!adminEmail) return null;
+  return {
+    notif_key: notifKey || `notif_adm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    profile_id: adminEmail,
+    recipient_email: adminEmail,
+    title: String(title || "PgHub Admin Alert").slice(0, 160),
+    body: String(bodyText || "").slice(0, 2000),
+    is_warning: false,
+    is_read: false,
+    notif_date: new Date().toISOString().split("T")[0]
+  };
+}
 
-  if (sb && adminEmail) {
-    tasks.push(
-      sb.from("notifications").upsert({
-        notif_key: notifKey || `notif_adm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        profile_id: adminEmail,
-        recipient_email: adminEmail,
-        title: String(title || "PgHub Admin Alert").slice(0, 160),
-        body: String(bodyText || "").slice(0, 2000),
-        is_warning: false,
-        is_read: false,
-        notif_date: today
-      }, { onConflict: "notif_key" }).then((r) => {
-        if (r?.error) console.warn("[db-sync] admin notif upsert failed:", r.error.message);
-      })
-    );
-  }
+async function upsertAdminNotificationDb(sb, { notifKey, title, bodyText }) {
+  const row = buildAdminNotifRow(notifKey, title, bodyText);
+  if (!sb || !row) return;
+  const r = await sb.from("notifications").upsert(row, { onConflict: "notif_key" });
+  if (r?.error) console.warn("[db-sync] admin notif upsert failed:", r.error.message);
+}
 
+async function notifyAdminEvent(sb, { notifKey, title, bodyText, emailSubject, emailBody }) {
+  const emailRecipients = getAdminInboxRecipients();
+  const tasks = [upsertAdminNotificationDb(sb, { notifKey, title, bodyText })];
   if (emailRecipients.length > 0 && emailSubject) {
     tasks.push(
       sendEmailLogged({
@@ -85,10 +102,7 @@ async function notifyAdminEvent(sb, { notifKey, title, bodyText, emailSubject, e
       }, `admin:${notifKey || "alert"}`)
     );
   }
-
-  if (tasks.length > 0) {
-    await Promise.allSettled(tasks);
-  }
+  await Promise.allSettled(tasks);
 }
 
 function isConfigured(value) {
@@ -104,10 +118,10 @@ function getAdminClient() {
   });
 }
 
-function json(statusCode, payload) {
+function json(statusCode, payload, extraHeaders = {}) {
   return {
     statusCode,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...extraHeaders },
     body: JSON.stringify(payload)
   };
 }
@@ -317,6 +331,8 @@ export const handler = async (event) => {
           listings: listingsRes.data || [],
           feedbacks: fbRes.data || [],
           userCount: profilesRes.count || 0
+        }, {
+          "Cache-Control": "public, max-age=10, s-maxage=30, stale-while-revalidate=60"
         });
       }
       return json(400, { ok: false, error: "Unsupported GET action." });
@@ -402,10 +418,23 @@ export const handler = async (event) => {
             finalNotifications = [insertedWelcome, ...finalNotifications];
           }
         }
-        const welcomeEmailTasks = [];
+        const emailBatch = [];
+        let claimedWelcomeProfileId = null;
         if (!welcomeEmailAlreadySent) {
-          welcomeEmailTasks.push(
-            sendEmailLogged({
+          let canSendWelcome = true;
+          if (profileRow?.id) {
+            const { data: claimedRows } = await sb
+              .from("profiles")
+              .update({ welcome_email_sent_at: new Date().toISOString() })
+              .eq("id", profileRow.id)
+              .is("welcome_email_sent_at", null)
+              .select("id");
+            canSendWelcome = Array.isArray(claimedRows) && claimedRows.length > 0;
+            if (canSendWelcome) claimedWelcomeProfileId = profileRow.id;
+          }
+          if (canSendWelcome) {
+            emailBatch.push({
+              label: `welcome:${email}`,
               to: email,
               subject: "[PgHub Tamilnadu] Welcome to PgHub! Your Account Is Ready",
               text: [
@@ -421,26 +450,27 @@ export const handler = async (event) => {
                 `Visit: https://pghub.dgatech.website`,
                 `Support: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`
               ].join("\n")
-            }, `welcome:${email}`).then(async (res) => {
-              if (res?.sent === true && profileRow?.id) {
-                await sb.from("profiles").update({ welcome_email_sent_at: new Date().toISOString() }).eq("id", profileRow.id);
-              }
-            })
-          );
+            });
+          }
         }
         if (!hasWelcomeNotif) {
-          welcomeEmailTasks.push(
-            notifyAdminEvent(sb, {
-              notifKey: `notif_adm_usr_${email}`,
-              title: `🆕 New User Joined PgHub: ${displayName}`,
-              bodyText: `New member signed in: ${displayName} (${email}). Welcome notification & email triggered.`,
-              emailSubject: `[PgHub Alert] New User Joined: ${email}`,
-              emailBody: `Hello PgHub Admin,\n\nA new user signed in on PgHub Tamilnadu:\n- Name: ${displayName}\n- Email: ${email}\n- Time: ${new Date().toISOString()}`
-            })
-          );
+          await upsertAdminNotificationDb(sb, {
+            notifKey: `notif_adm_usr_${email}`,
+            title: `🆕 New User Joined PgHub: ${displayName}`,
+            bodyText: `New member signed in: ${displayName} (${email}). Welcome notification & email triggered.`
+          });
+          emailBatch.push({
+            label: `admin_welcome:${email}`,
+            to: getAdminInboxRecipients(),
+            subject: `[PgHub Alert] New User Joined: ${email}`,
+            text: `Hello PgHub Admin,\n\nA new user signed in on PgHub Tamilnadu:\n- Name: ${displayName}\n- Email: ${email}\n- Time: ${new Date().toISOString()}`
+          });
         }
-        if (welcomeEmailTasks.length > 0) {
-          await Promise.allSettled(welcomeEmailTasks);
+        if (emailBatch.length > 0) {
+          const mailResults = await sendEmailsBatchLogged(emailBatch);
+          if (claimedWelcomeProfileId && mailResults[0]?.sent !== true) {
+            await sb.from("profiles").update({ welcome_email_sent_at: null }).eq("id", claimedWelcomeProfileId);
+          }
         }
       }
 
@@ -504,30 +534,41 @@ export const handler = async (event) => {
       });
       if (verifiedEmail && verifiedEmail.includes("@") && !verifiedEmail.endsWith("@pghub.com")) {
         const ownerName = body.name || res?.owner?.name || verifiedEmail.split("@")[0] || "PG Partner";
-        const tasks = [];
+        const ownerBatch = [];
         if (res.isNewOwner) {
-          tasks.push(
-            notifyAdminEvent(sb, {
-              notifKey: `notif_adm_ownreg_${verifiedEmail}`,
-              title: `🏢 New PG Owner Partner: ${ownerName}`,
-              bodyText: `Owner account activated for ${ownerName} (${verifiedEmail}${body.phone ? ` · ${body.phone}` : ""}).`,
-              emailSubject: `[PgHub Alert] New PG Owner Account: ${verifiedEmail}`,
-              emailBody: [
-                `Hello PgHub Admin,`,
-                ``,
-                `A PG Owner account is active on PgHub Tamilnadu:`,
-                `- Name: ${ownerName}`,
-                `- Email: ${verifiedEmail}`,
-                `- Phone: ${body.phone || "Not specified"}`,
-                `- Time: ${new Date().toISOString()}`
-              ].join("\n")
-            })
-          );
+          await upsertAdminNotificationDb(sb, {
+            notifKey: `notif_adm_ownreg_${verifiedEmail}`,
+            title: `🏢 New PG Owner Partner: ${ownerName}`,
+            bodyText: `Owner account activated for ${ownerName} (${verifiedEmail}${body.phone ? ` · ${body.phone}` : ""}).`
+          });
+          ownerBatch.push({
+            label: `admin_owner_reg:${verifiedEmail}`,
+            to: getAdminInboxRecipients(),
+            subject: `[PgHub Alert] New PG Owner Account: ${verifiedEmail}`,
+            text: [
+              `Hello PgHub Admin,`,
+              ``,
+              `A PG Owner account is active on PgHub Tamilnadu:`,
+              `- Name: ${ownerName}`,
+              `- Email: ${verifiedEmail}`,
+              `- Phone: ${body.phone || "Not specified"}`,
+              `- Time: ${new Date().toISOString()}`
+            ].join("\n")
+          });
         }
         const { data: prof } = await sb.from("profiles").select("id, welcome_email_sent_at").ilike("email", verifiedEmail).limit(1).maybeSingle();
-        if (!prof?.welcome_email_sent_at) {
-          tasks.push(
-            sendEmailLogged({
+        let claimedOwnerProfId = null;
+        if (prof?.id && !prof?.welcome_email_sent_at) {
+          const { data: claimedRows } = await sb
+            .from("profiles")
+            .update({ welcome_email_sent_at: new Date().toISOString() })
+            .eq("id", prof.id)
+            .is("welcome_email_sent_at", null)
+            .select("id");
+          if (Array.isArray(claimedRows) && claimedRows.length > 0) {
+            claimedOwnerProfId = prof.id;
+            ownerBatch.push({
+              label: `welcome_owner:${verifiedEmail}`,
               to: verifiedEmail,
               subject: "[PgHub Tamilnadu] Welcome to PgHub Owner Partner Portal",
               text: [
@@ -541,14 +582,16 @@ export const handler = async (event) => {
                 `Support: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`,
                 `Visit: https://pghub.dgatech.website`
               ].join("\n")
-            }, `welcome_owner:${verifiedEmail}`).then(async (mailRes) => {
-              if (mailRes?.sent === true && prof?.id) {
-                await sb.from("profiles").update({ welcome_email_sent_at: new Date().toISOString() }).eq("id", prof.id);
-              }
-            })
-          );
+            });
+          }
         }
-        if (tasks.length > 0) await Promise.allSettled(tasks);
+        if (ownerBatch.length > 0) {
+          const mailResList = await sendEmailsBatchLogged(ownerBatch);
+          const ownerWelcomeRes = ownerBatch.findIndex(b => b.label.startsWith("welcome_owner:"));
+          if (claimedOwnerProfId && ownerWelcomeRes !== -1 && mailResList[ownerWelcomeRes]?.sent !== true) {
+            await sb.from("profiles").update({ welcome_email_sent_at: null }).eq("id", claimedOwnerProfId);
+          }
+        }
       }
       return json(200, { ok: true, owner: res.owner, ownerId: res.ownerId });
     }
@@ -701,34 +744,39 @@ export const handler = async (event) => {
           ? `[PgHub Alert] PG Listing Details Edited: ${row.title}`
           : `[PgHub Alert] New PG Listing Submitted: ${row.title}`;
 
+        const saveEmailBatch = [];
         postSaveTasks.push(
-          notifyAdminEvent(sb, {
+          upsertAdminNotificationDb(sb, {
             notifKey: isEdit ? `notif_adm_pg_edit_${data.id}_${Date.now()}` : `notif_adm_pg_${data.id}`,
             title: notifTitle,
-            bodyText: notifBody,
-            emailSubject: emailSubj,
-            emailBody: [
-              `Hello PgHub Admin,`,
-              ``,
-              isEdit
-                ? `A PG Owner has updated property details for an existing listing (pending approval):`
-                : `A PG Owner has submitted a new property listing for review:`,
-              `- Property: ${row.title}`,
-              `- Location: ${row.location}`,
-              `- Room Type: ${row.room_type}`,
-              `- Monthly Rent: ₹${row.price}`,
-              `- Owner Email: ${verifiedOwnerEmail}`,
-              `- Owner Phone: ${row.owner_contact?.phone || "Not specified"}`,
-              `- Plan / Fee: ${row.attributes.listingPlanLabel} (${row.listing_fee_label})`,
-              `- Status: Pending Admin Review`,
-              ``,
-              `Open Admin Console -> PG Listings to review & publish:`,
-              `https://pghub.dgatech.website/#admin`
-            ].join("\n")
+            bodyText: notifBody
           })
         );
+        saveEmailBatch.push({
+          label: `admin_save:${data.id}`,
+          to: getAdminInboxRecipients(),
+          subject: emailSubj,
+          text: [
+            `Hello PgHub Admin,`,
+            ``,
+            isEdit
+              ? `A PG Owner has updated property details for an existing listing (pending approval):`
+              : `A PG Owner has submitted a new property listing for review:`,
+            `- Property: ${row.title}`,
+            `- Location: ${row.location}`,
+            `- Room Type: ${row.room_type}`,
+            `- Monthly Rent: ₹${row.price}`,
+            `- Owner Email: ${verifiedOwnerEmail}`,
+            `- Owner Phone: ${row.owner_contact?.phone || "Not specified"}`,
+            `- Plan / Fee: ${row.attributes.listingPlanLabel} (${row.listing_fee_label})`,
+            `- Status: Pending Admin Review`,
+            ``,
+            `Open Admin Console -> PG Listings to review & publish:`,
+            `https://pghub.dgatech.website/#admin`
+          ].join("\n")
+        });
 
-        // Also send confirmation notification + email directly to the PG Owner in parallel
+        // Also send confirmation notification + email directly to the PG Owner in the same SMTP batch
         if (verifiedOwnerEmail && verifiedOwnerEmail.includes("@")) {
           const ownNotifTitle = isEdit
             ? `📝 Edit Submitted for Review: ${row.title}`
@@ -750,27 +798,27 @@ export const handler = async (event) => {
           );
 
           if (!verifiedOwnerEmail.endsWith("@pghub.com")) {
-            postSaveTasks.push(
-              sendEmailLogged({
-                to: verifiedOwnerEmail,
-                subject: isEdit ? `[PgHub] Changes Submitted for "${row.title}"` : `[PgHub] Listing Received: "${row.title}" (Pending Admin Review)`,
-                text: [
-                  `Hello PG Partner,`,
-                  ``,
-                  ownNotifBody,
-                  `- Property: ${row.title}`,
-                  `- Location: ${row.location}`,
-                  `- Monthly Rent: ₹${row.price}`,
-                  `- Plan: ${row.attributes.listingPlanLabel}`,
-                  ``,
-                  `Your listing always stays saved under your PgHub Owner account (${verifiedOwnerEmail}).`,
-                  `Support: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`,
-                  `Thank you for partnering with PgHub!`
-                ].join("\n")
-              }, `save_listing_owner:${verifiedOwnerEmail}`)
-            );
+            saveEmailBatch.push({
+              label: `save_listing_owner:${verifiedOwnerEmail}`,
+              to: verifiedOwnerEmail,
+              subject: isEdit ? `[PgHub] Changes Submitted for "${row.title}"` : `[PgHub] Listing Received: "${row.title}" (Pending Admin Review)`,
+              text: [
+                `Hello PG Partner,`,
+                ``,
+                ownNotifBody,
+                `- Property: ${row.title}`,
+                `- Location: ${row.location}`,
+                `- Monthly Rent: ₹${row.price}`,
+                `- Plan: ${row.attributes.listingPlanLabel}`,
+                ``,
+                `Your listing always stays saved under your PgHub Owner account (${verifiedOwnerEmail}).`,
+                `Support: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`,
+                `Thank you for partnering with PgHub!`
+              ].join("\n")
+            });
           }
         }
+        postSaveTasks.push(sendEmailsBatchLogged(saveEmailBatch));
       }
       if (postSaveTasks.length > 0) {
         await Promise.allSettled(postSaveTasks);
@@ -924,13 +972,12 @@ export const handler = async (event) => {
         }, { onConflict: "notif_key" });
       }
 
-      const renewNotifyTasks = [
-        notifyAdminEvent(sb, {
-          notifKey: `notif_adm_ren_${listingId || Date.now()}_${Date.now()}`,
-          title: `🔄 PG Listing Renewed: ${existingTitle}`,
-          bodyText: `Owner ${verifiedOwner} renewed "${existingTitle}" (${newPlanLabel}, ${renewFeeLabel}). New expiry: ${nextExpiresAt ? String(nextExpiresAt).split("T")[0] : "Extended"}.`,
-          emailSubject: `[PgHub Alert] Listing Renewed: ${existingTitle}`,
-          emailBody: [
+      const renewEmailBatch = [
+        {
+          label: `admin_renew:${listingId || "pg"}`,
+          to: getAdminInboxRecipients(),
+          subject: `[PgHub Alert] Listing Renewed: ${existingTitle}`,
+          text: [
             `Hello PgHub Admin,`,
             ``,
             `A PG Owner has renewed their listing plan:`,
@@ -941,31 +988,35 @@ export const handler = async (event) => {
             `- New Valid-Until Date: ${nextExpiresAt || "Extended"}`,
             `- Razorpay Payment ID: ${p.rzpId || p.id || "N/A"}`
           ].join("\n")
-        })
+        }
       ];
-
       if (verifiedOwner && verifiedOwner.includes("@") && !verifiedOwner.endsWith("@pghub.com")) {
-        renewNotifyTasks.push(
-          sendEmailLogged({
-            to: verifiedOwner,
-            subject: `[PgHub] Listing Renewed — ${existingTitle}`,
-            text: [
-              `Hello PG Partner,`,
-              ``,
-              `Your PG listing "${existingTitle}" has been renewed successfully:`,
-              `- Plan: ${newPlanLabel}`,
-              `- Fee Paid: ${renewFeeLabel}`,
-              `- Valid Until: ${nextExpiresAt ? String(nextExpiresAt).split("T")[0] : "Extended"}`,
-              `- Razorpay Payment ID: ${p.rzpId || p.id || "N/A"}`,
-              ``,
-              `Support: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`,
-              `Thank you for partnering with PgHub!`
-            ].join("\n")
-          }, `renew_owner:${verifiedOwner}`)
-        );
+        renewEmailBatch.push({
+          label: `renew_owner:${verifiedOwner}`,
+          to: verifiedOwner,
+          subject: `[PgHub] Listing Renewed — ${existingTitle}`,
+          text: [
+            `Hello PG Partner,`,
+            ``,
+            `Your PG listing "${existingTitle}" has been renewed successfully:`,
+            `- Plan: ${newPlanLabel}`,
+            `- Fee Paid: ${renewFeeLabel}`,
+            `- Valid Until: ${nextExpiresAt ? String(nextExpiresAt).split("T")[0] : "Extended"}`,
+            `- Razorpay Payment ID: ${p.rzpId || p.id || "N/A"}`,
+            ``,
+            `Support: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`,
+            `Thank you for partnering with PgHub!`
+          ].join("\n")
+        });
       }
-
-      await Promise.allSettled(renewNotifyTasks);
+      await Promise.allSettled([
+        upsertAdminNotificationDb(sb, {
+          notifKey: `notif_adm_ren_${listingId || Date.now()}_${Date.now()}`,
+          title: `🔄 PG Listing Renewed: ${existingTitle}`,
+          bodyText: `Owner ${verifiedOwner} renewed "${existingTitle}" (${newPlanLabel}, ${renewFeeLabel}). New expiry: ${nextExpiresAt ? String(nextExpiresAt).split("T")[0] : "Extended"}.`
+        }),
+        sendEmailsBatchLogged(renewEmailBatch)
+      ]);
 
       return json(200, { ok: true, listing: updatedListing, expiresAt: nextExpiresAt });
     }
@@ -1091,13 +1142,12 @@ export const handler = async (event) => {
         }, { onConflict: "notif_key" });
       }
 
-      const featNotifyTasks = [
-        notifyAdminEvent(sb, {
-          notifKey: `notif_adm_feat_${listingId || Date.now()}_${Date.now()}`,
-          title: `⚡ PG Listing Featured: ${existingTitle}`,
-          bodyText: `Owner ${verifiedOwner} activated Feature On for "${existingTitle}" (${featDuration}). Valid until: ${nextFeatureExpiresAt ? String(nextFeatureExpiresAt).split("T")[0] : "Extended"}.`,
-          emailSubject: `[PgHub Alert] Listing Featured: ${existingTitle}`,
-          emailBody: [
+      const featEmailBatch = [
+        {
+          label: `admin_feat:${listingId || "pg"}`,
+          to: getAdminInboxRecipients(),
+          subject: `[PgHub Alert] Listing Featured: ${existingTitle}`,
+          text: [
             `Hello PgHub Admin,`,
             ``,
             `A PG Owner has activated Feature On for their listing:`,
@@ -1107,30 +1157,34 @@ export const handler = async (event) => {
             `- Valid Until: ${nextFeatureExpiresAt || "Extended"}`,
             `- Razorpay Payment ID: ${p.rzpId || p.id || "N/A"}`
           ].join("\n")
-        })
+        }
       ];
-
       if (verifiedOwner && verifiedOwner.includes("@") && !verifiedOwner.endsWith("@pghub.com")) {
-        featNotifyTasks.push(
-          sendEmailLogged({
-            to: verifiedOwner,
-            subject: `[PgHub] Feature On Activated — ${existingTitle}`,
-            text: [
-              `Hello PG Partner,`,
-              ``,
-              `Feature On boost is now active for your PG "${existingTitle}":`,
-              `- Feature Duration: ${featDuration}`,
-              `- Valid Until: ${nextFeatureExpiresAt ? String(nextFeatureExpiresAt).split("T")[0] : "Extended"}`,
-              `- Razorpay Payment ID: ${p.rzpId || p.id || "N/A"}`,
-              ``,
-              `Support: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`,
-              `Thank you for partnering with PgHub!`
-            ].join("\n")
-          }, `feature_owner:${verifiedOwner}`)
-        );
+        featEmailBatch.push({
+          label: `feature_owner:${verifiedOwner}`,
+          to: verifiedOwner,
+          subject: `[PgHub] Feature On Activated — ${existingTitle}`,
+          text: [
+            `Hello PG Partner,`,
+            ``,
+            `Feature On boost is now active for your PG "${existingTitle}":`,
+            `- Feature Duration: ${featDuration}`,
+            `- Valid Until: ${nextFeatureExpiresAt ? String(nextFeatureExpiresAt).split("T")[0] : "Extended"}`,
+            `- Razorpay Payment ID: ${p.rzpId || p.id || "N/A"}`,
+            ``,
+            `Support: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`,
+            `Thank you for partnering with PgHub!`
+          ].join("\n")
+        });
       }
-
-      await Promise.allSettled(featNotifyTasks);
+      await Promise.allSettled([
+        upsertAdminNotificationDb(sb, {
+          notifKey: `notif_adm_feat_${listingId || Date.now()}_${Date.now()}`,
+          title: `⚡ PG Listing Featured: ${existingTitle}`,
+          bodyText: `Owner ${verifiedOwner} activated Feature On for "${existingTitle}" (${featDuration}). Valid until: ${nextFeatureExpiresAt ? String(nextFeatureExpiresAt).split("T")[0] : "Extended"}.`
+        }),
+        sendEmailsBatchLogged(featEmailBatch)
+      ]);
 
       return json(200, { ok: true, listing: updatedListing, featureExpiresAt: nextFeatureExpiresAt });
     }
@@ -1186,39 +1240,44 @@ export const handler = async (event) => {
       const ownerRecipientEmail = cleanEmail(moderatedRow?.owner_email || notification?.recipient || "");
       const propTitle = moderatedRow?.title || "Your PG Listing";
       const isPublished = status === "published";
-      let ownerEmailResult = null;
-      const modTasks = [];
+      const modBatch = [];
+      let ownerBatchIdx = -1;
       if (ownerRecipientEmail && ownerRecipientEmail.includes("@") && !ownerRecipientEmail.endsWith("@pghub.com")) {
-        modTasks.push(
-          sendEmailLogged({
-            to: ownerRecipientEmail,
-            subject: isPublished ? `[PgHub] Approved & Live: ${propTitle}` : `[PgHub] Action Required: "${propTitle}" Hidden`,
-            text: isPublished
-              ? `Hello PG Partner,\n\nGreat news! Your property "${propTitle}" has been approved by Admin and is now live on PgHub for residents.\n\nManage anytime under Your Listed Properties (${ownerRecipientEmail}).\nSupport: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`
-              : `Hello PG Partner,\n\nYour property "${propTitle}" is currently hidden from resident search.\nReason: ${reason || "Requires update"}\n\nPlease edit your listing (Free of Cost) from your Owner Dashboard to resubmit.\nSupport: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`
-          }, `moderate_owner:${ownerRecipientEmail}`).then((r) => { ownerEmailResult = r; })
-        );
+        ownerBatchIdx = modBatch.length;
+        modBatch.push({
+          label: `moderate_owner:${ownerRecipientEmail}`,
+          to: ownerRecipientEmail,
+          subject: isPublished ? `[PgHub] Approved & Live: ${propTitle}` : `[PgHub] Action Required: "${propTitle}" Hidden`,
+          text: isPublished
+            ? `Hello PG Partner,\n\nGreat news! Your property "${propTitle}" has been approved by Admin and is now live on PgHub for residents.\n\nManage anytime under Your Listed Properties (${ownerRecipientEmail}).\nSupport: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`
+            : `Hello PG Partner,\n\nYour property "${propTitle}" is currently hidden from resident search.\nReason: ${reason || "Requires update"}\n\nPlease edit your listing (Free of Cost) from your Owner Dashboard to resubmit.\nSupport: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`
+        });
       }
-      modTasks.push(
-        notifyAdminEvent(sb, {
+      modBatch.push({
+        label: `admin_mod:${moderatedRow.id}`,
+        to: getAdminInboxRecipients(),
+        subject: `[PgHub Admin Audit] Listing ${isPublished ? "Approved & Live" : "Hidden"}: ${propTitle}`,
+        text: [
+          `Hello PgHub Admin,`,
+          ``,
+          `Moderation action completed on PgHub Tamilnadu:`,
+          `- Property: ${propTitle}`,
+          `- Owner Email: ${ownerRecipientEmail || "N/A"}`,
+          `- New Status: ${status}`,
+          ...(reason ? [`- Reason: ${reason}`] : []),
+          `- Time: ${nowIso}`
+        ].join("\n")
+      });
+      const [, modEmailResults] = await Promise.all([
+        upsertAdminNotificationDb(sb, {
           notifKey: `notif_adm_mod_${moderatedRow.id}_${Date.now()}`,
           title: isPublished ? `✅ Listing Approved & Live: ${propTitle}` : `⚠️ Listing Hidden: ${propTitle}`,
-          bodyText: `Property "${propTitle}" (Owner: ${ownerRecipientEmail || "N/A"}) was set to "${status}" (${isPublished ? "Live on User Page" : reason || "Hidden"}).`,
-          emailSubject: `[PgHub Admin Audit] Listing ${isPublished ? "Approved & Live" : "Hidden"}: ${propTitle}`,
-          emailBody: [
-            `Hello PgHub Admin,`,
-            ``,
-            `Moderation action completed on PgHub Tamilnadu:`,
-            `- Property: ${propTitle}`,
-            `- Owner Email: ${ownerRecipientEmail || "N/A"}`,
-            `- New Status: ${status}`,
-            ...(reason ? [`- Reason: ${reason}`] : []),
-            `- Time: ${nowIso}`
-          ].join("\n")
-        })
-      );
-      await Promise.allSettled(modTasks);
-      return json(200, { ok: true, listing: moderatedRow, emailSent: Boolean(ownerEmailResult?.sent) });
+          bodyText: `Property "${propTitle}" (Owner: ${ownerRecipientEmail || "N/A"}) was set to "${status}" (${isPublished ? "Live on User Page" : reason || "Hidden"}).`
+        }),
+        sendEmailsBatchLogged(modBatch)
+      ]);
+      const ownerEmailSent = ownerBatchIdx !== -1 && Boolean(modEmailResults?.[ownerBatchIdx]?.sent);
+      return json(200, { ok: true, listing: moderatedRow, emailSent: ownerEmailSent });
     }
 
     if (action === "admin_renewal_attention") {
@@ -1455,13 +1514,12 @@ export const handler = async (event) => {
         }
       }
 
-      const bookingNotifyTasks = [
-        notifyAdminEvent(sb, {
-          notifKey: `notif_adm_bk_${bookingRow.booking_ref}`,
-          title: `🎉 New Room Booking: ${bookingRow.listing_title}`,
-          bodyText: `Resident ${bookingRow.resident_name || verifiedResidentEmail} (+91 ${bookingRow.resident_phone || "N/A"}) booked "${bookingRow.listing_title}" (${bookingRow.room_type}). Paid: ₹${totalPaid} (Rent ₹${rentAmt} + ₹${platformFee} Fee). Ref: ${bookingRow.booking_ref}. Owner: ${bookingRow.owner_email}.`,
-          emailSubject: `[PgHub Alert] New Booking ₹${totalPaid} — ${bookingRow.listing_title}`,
-          emailBody: [
+      const bookingEmailBatch = [
+        {
+          label: `admin_booking:${bookingRow.booking_ref}`,
+          to: getAdminInboxRecipients(),
+          subject: `[PgHub Alert] New Booking ₹${totalPaid} — ${bookingRow.listing_title}`,
+          text: [
             `Hello PgHub Admin,`,
             ``,
             `A new room booking has been paid & confirmed:`,
@@ -1480,55 +1538,60 @@ export const handler = async (event) => {
             `View in Admin Console -> Bookings / Payments:`,
             `https://pghub.dgatech.website/#admin`
           ].join("\n")
-        })
+        }
       ];
 
       const ownerTarget = bookingRow.owner_email;
       if (ownerTarget && ownerTarget.includes("@") && !ownerTarget.endsWith("@pghub.com")) {
-        bookingNotifyTasks.push(
-          sendEmailLogged({
-            to: ownerTarget,
-            subject: `[PgHub] New Confirmed Booking for ${bookingRow.listing_title}`,
-            text: [
-              `Hello PG Partner,`,
-              ``,
-              `Good news! A resident has booked a room at "${bookingRow.listing_title}" (${bookingRow.room_type}):`,
-              `- Resident Name: ${bookingRow.resident_name || "Resident"}`,
-              `- Phone: +91 ${bookingRow.resident_phone || "N/A"}`,
-              `- Native Place: ${bookingRow.resident_native || "N/A"}`,
-              `- Monthly Rent Share: ₹${rentAmt}`,
-              `- Booking Reference: ${bookingRow.booking_ref}`,
-              ``,
-              `Support: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`,
-              `Thank you for partnering with PgHub!`
-            ].join("\n")
-          }, `booking_owner:${ownerTarget}`)
-        );
+        bookingEmailBatch.push({
+          label: `booking_owner:${ownerTarget}`,
+          to: ownerTarget,
+          subject: `[PgHub] New Confirmed Booking for ${bookingRow.listing_title}`,
+          text: [
+            `Hello PG Partner,`,
+            ``,
+            `Good news! A resident has booked a room at "${bookingRow.listing_title}" (${bookingRow.room_type}):`,
+            `- Resident Name: ${bookingRow.resident_name || "Resident"}`,
+            `- Phone: +91 ${bookingRow.resident_phone || "N/A"}`,
+            `- Native Place: ${bookingRow.resident_native || "N/A"}`,
+            `- Monthly Rent Share: ₹${rentAmt}`,
+            `- Booking Reference: ${bookingRow.booking_ref}`,
+            ``,
+            `Support: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`,
+            `Thank you for partnering with PgHub!`
+          ].join("\n")
+        });
       }
 
       if (verifiedResidentEmail && verifiedResidentEmail.includes("@") && !verifiedResidentEmail.endsWith("@pghub.com")) {
-        bookingNotifyTasks.push(
-          sendEmailLogged({
-            to: verifiedResidentEmail,
-            subject: `[PgHub] Room Booking Confirmed — ${bookingRow.listing_title}`,
-            text: [
-              `Hello ${bookingRow.resident_name || "Resident"},`,
-              ``,
-              `Your room booking on PgHub is confirmed (No Brokerage · ₹0 Platform Fee):`,
-              `- PG Property: ${bookingRow.listing_title}`,
-              `- Room Category: ${bookingRow.room_type}`,
-              `- Rent Paid (100% to PG Owner): ₹${rentAmt}`,
-              `- Platform Fee: ₹${platformFee}`,
-              `- Booking Reference: ${bookingRow.booking_ref}`,
-              ``,
-              `Sign in to PgHub anytime to download your PDF booking proof.`,
-              `Support: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`
-            ].join("\n")
-          }, `booking_resident:${verifiedResidentEmail}`)
-        );
+        bookingEmailBatch.push({
+          label: `booking_resident:${verifiedResidentEmail}`,
+          to: verifiedResidentEmail,
+          subject: `[PgHub] Room Booking Confirmed — ${bookingRow.listing_title}`,
+          text: [
+            `Hello ${bookingRow.resident_name || "Resident"},`,
+            ``,
+            `Your room booking on PgHub is confirmed (No Brokerage · ₹0 Platform Fee):`,
+            `- PG Property: ${bookingRow.listing_title}`,
+            `- Room Category: ${bookingRow.room_type}`,
+            `- Rent Paid (100% to PG Owner): ₹${rentAmt}`,
+            `- Platform Fee: ₹${platformFee}`,
+            `- Booking Reference: ${bookingRow.booking_ref}`,
+            ``,
+            `Sign in to PgHub anytime to download your PDF booking proof.`,
+            `Support: tnpghub@gmail.com | +91 9176287736 / +91 8667063662`
+          ].join("\n")
+        });
       }
 
-      await Promise.allSettled(bookingNotifyTasks);
+      await Promise.allSettled([
+        upsertAdminNotificationDb(sb, {
+          notifKey: `notif_adm_bk_${bookingRow.booking_ref}`,
+          title: `🎉 New Room Booking: ${bookingRow.listing_title}`,
+          bodyText: `Resident ${bookingRow.resident_name || verifiedResidentEmail} (+91 ${bookingRow.resident_phone || "N/A"}) booked "${bookingRow.listing_title}" (${bookingRow.room_type}). Paid: ₹${totalPaid} (Rent ₹${rentAmt} + ₹${platformFee} Fee). Ref: ${bookingRow.booking_ref}. Owner: ${bookingRow.owner_email}.`
+        }),
+        sendEmailsBatchLogged(bookingEmailBatch)
+      ]);
 
       return json(200, { ok: true });
     }

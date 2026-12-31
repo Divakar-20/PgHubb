@@ -1,4 +1,4 @@
-import { supabase, supabaseConfigured } from "./supabase.js";
+import { supabase, supabaseConfigured, createSupabaseClient } from "./supabase.js";
 
     const RAZORPAY_PAYMENT_PAGE_URL = 'https://rzp.io/rzp/tdy5DLW';
     window.RAZORPAY_PAYMENT_PAGE_URL = RAZORPAY_PAYMENT_PAGE_URL;
@@ -7,11 +7,22 @@ import { supabase, supabaseConfigured } from "./supabase.js";
   anonKey: window.PGHUB_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || ''
 };
     const ALLOW_LOCAL_PERSISTENCE = true;
-    const supabaseClient = SUPABASE_CONFIG.url && SUPABASE_CONFIG.anonKey && window.supabase?.createClient
-      ? window.supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey, {
+    const createSupabaseClientFn = window.supabase?.createClient || (typeof createSupabaseClient === 'function' ? createSupabaseClient : null);
+    const supabaseClient = SUPABASE_CONFIG.url && SUPABASE_CONFIG.anonKey && createSupabaseClientFn
+      ? createSupabaseClientFn(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey, {
           auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
         })
       : null;
+
+    function refreshLucideIcons() {
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+      }
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('DOMContentLoaded', refreshLucideIcons);
+      window.addEventListener('load', refreshLucideIcons);
+    }
 
     function isSupabaseConfigured() {
       return Boolean(supabaseClient);
@@ -1330,6 +1341,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       if (authListenerRegistered || !isSupabaseConfigured() || !supabaseClient?.auth?.onAuthStateChange) return;
       authListenerRegistered = true;
       supabaseClient.auth.onAuthStateChange((event, session) => {
+        if (!isInitAppComplete && event === 'INITIAL_SESSION') return;
         if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session?.user && (session.user.email || session.user.phone)) {
           const latestStoredSession = loadStoredValue('pghub_session_v1', null);
           if (latestStoredSession?.adminToken && (latestStoredSession?.role === 'admin' || latestStoredSession?.isAdminSession)) return;
@@ -1487,23 +1499,94 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       };
     }
 
-    function initChristmasSnow() {
-      const container = document.getElementById('christmas-snow-container');
-      if (!container || container.childElementCount > 0) return;
-      const glyphs = ['❄', '❅', '❆'];
-      const flakeCount = 8;
-      for (let i = 0; i < flakeCount; i++) {
-        const flake = document.createElement('span');
-        flake.className = 'snowflake';
-        flake.textContent = glyphs[i % glyphs.length];
-        flake.style.left = `${(Math.random() * 100).toFixed(2)}vw`;
-        flake.style.fontSize = `${(14 + Math.random() * 10).toFixed(1)}px`;
-        flake.style.opacity = `${(0.65 + Math.random() * 0.30).toFixed(2)}`;
-        flake.style.animationDuration = `${(8 + Math.random() * 6).toFixed(2)}s`;
-        flake.style.animationDelay = `${(-Math.random() * 8).toFixed(2)}s`;
-        container.appendChild(flake);
+    let nyCelebrationInitialized = false;
+    function initNewYearCelebration() {
+      if (nyCelebrationInitialized || isSearchCrawlerAgent()) return;
+      if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return;
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+      const canvas = document.getElementById('newyear-fireworks-canvas');
+      if (!canvas || typeof canvas.getContext !== 'function') return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      nyCelebrationInitialized = true;
+      const colors = ['#fde047', '#f59e0b', '#34d399', '#38bdf8', '#f472b6', '#a78bfa'];
+      const sparks = [];
+      let width = 0;
+      let height = 0;
+
+      const resizeCanvas = () => {
+        width = window.innerWidth || 1280;
+        height = window.innerHeight || 720;
+        canvas.width = width;
+        canvas.height = height;
+      };
+      resizeCanvas();
+      if (typeof window.addEventListener === 'function') {
+        window.addEventListener('resize', resizeCanvas);
       }
+
+      const spawnCrackerBurst = (xFrac, yFrac, count = 26) => {
+        if (!width || !height || sparks.length > 160) return;
+        const cx = width * xFrac;
+        const cy = height * yFrac;
+        const paletteColor = colors[Math.floor(Math.random() * colors.length)];
+        for (let i = 0; i < count; i++) {
+          const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
+          const speed = 1.6 + Math.random() * 3.4;
+          sparks.push({
+            x: cx,
+            y: cy,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            alpha: 1,
+            decay: 0.016 + Math.random() * 0.014,
+            radius: 1.8 + Math.random() * 2.2,
+            color: i % 3 === 0 ? '#ffffff' : (i % 2 === 0 ? paletteColor : colors[(i + 2) % colors.length])
+          });
+        }
+      };
+
+      const burstSlots = [
+        [0.14, 0.20], [0.86, 0.18], [0.24, 0.30], [0.76, 0.28], [0.10, 0.36], [0.90, 0.34]
+      ];
+      let slotIdx = 0;
+      setTimeout(() => { spawnCrackerBurst(0.16, 0.22, 30); spawnCrackerBurst(0.84, 0.20, 30); }, 1050);
+      setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        const [xf, yf] = burstSlots[slotIdx % burstSlots.length];
+        slotIdx += 1;
+        spawnCrackerBurst(xf, yf, 22);
+      }, 2100);
+
+      const animateFireworks = () => {
+        if (!document.hidden) {
+          ctx.clearRect(0, 0, width, height);
+          for (let i = sparks.length - 1; i >= 0; i--) {
+            const s = sparks[i];
+            s.x += s.vx;
+            s.y += s.vy;
+            s.vy += 0.045;
+            s.vx *= 0.985;
+            s.alpha -= s.decay;
+            if (s.alpha <= 0.02) {
+              sparks.splice(i, 1);
+              continue;
+            }
+            ctx.globalAlpha = s.alpha;
+            ctx.fillStyle = s.color;
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        }
+        requestAnimationFrame(animateFireworks);
+      };
+      requestAnimationFrame(animateFireworks);
     }
+
     const FEATURING_PLANS = [
       { id: 'feat_1m', label: '1 Month Featured (Launching Offer)', months: 1, price: 49 },
       { id: 'feat_2m', label: '2 Months Featured (Launching Offer)', months: 2, price: 89 },
@@ -2115,9 +2198,14 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       }
     }
 
+    function isSearchCrawlerAgent() {
+      const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+      return /googlebot|google-inspectiontool|adsbot-google|storebot-google|mediapartners-google|bingbot|slurp|duckduckbot|baiduspider|yandex|petalbot|applebot|lighthouse/i.test(ua);
+    }
+
     let initialLocationChecked = false;
     async function requestInitialUserLocation() {
-      if (initialLocationChecked || state.userLocation || state.currentUser?.role !== 'user') return;
+      if (isSearchCrawlerAgent() || initialLocationChecked || state.userLocation || state.currentUser?.role !== 'user') return;
       if (typeof navigator === 'undefined' || !navigator.geolocation) return;
       initialLocationChecked = true;
 
@@ -2174,6 +2262,12 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       saveState();
       switchPortal(state.currentUser.role);
       renderBookingBillBanner();
+      if (state.currentUser.role === 'user') {
+        // Render cached/starter listings & hero stats immediately before async DB hydration completes
+        renderUserPortal();
+        renderPublicFeedbacks();
+        updateHeroStats();
+      }
       if (googleAuthReturnError) {
         clearGoogleAuthReturnError();
         clearOAuthIntendedRole();
@@ -2198,8 +2292,8 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       setRating(5);
       setOwnerRating(5);
       initPlanCards();
-      initChristmasSnow();
-      lucide.createIcons();
+      initNewYearCelebration();
+      refreshLucideIcons();
 
       try {
         await loadListingsFromApi(bootstrapPromise);
@@ -2261,8 +2355,14 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         try {
           const urlQ = new URLSearchParams(window.location.search);
           const qCity = (urlQ.get('q') || urlQ.get('city') || '').trim();
-          if (qCity && state.currentUser.role === 'user') {
-            browseTamilNaduCity(qCity);
+          const wantNearMe = urlQ.get('nearme') === '1' || urlQ.get('nearme') === 'true';
+          if (state.currentUser.role === 'user') {
+            if (wantNearMe) {
+              navigateUser('listings');
+              void findNearMePgs();
+            } else if (qCity) {
+              browseTamilNaduCity(qCity);
+            }
           }
         } catch (_) {}
       }
@@ -3074,7 +3174,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         }
       }
 
-      lucide.createIcons();
+      refreshLucideIcons();
     }
 
     function browseTamilNaduCity(cityQuery) {
@@ -3151,7 +3251,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       renderPublicFeedbacks();
       updateUserThankYouBanner();
       updateHeroStats();
-      lucide.createIcons();
+      refreshLucideIcons();
     }
 
     function renderFeaturedPgs() {
@@ -3293,7 +3393,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       favListings.forEach(item => {
         grid.innerHTML += buildPgCardHtml(item, { isFav: true });
       });
-      lucide.createIcons();
+      refreshLucideIcons();
     }
 
     function compressUploadedImage(file) {
@@ -3739,9 +3839,34 @@ import { supabase, supabaseConfigured } from "./supabase.js";
     }
 
     // OFFICIAL ONLINE ROOM BOOKING PROOF & CHECK-IN PASS PDF GENERATOR
+    let jsPdfScriptPromise = null;
+
+    function loadJsPdfScript() {
+      if (window.jspdf && window.jspdf.jsPDF) return Promise.resolve();
+      if (!jsPdfScriptPromise) {
+        jsPdfScriptPromise = new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+          script.onload = () => (window.jspdf && window.jspdf.jsPDF)
+            ? resolve()
+            : reject(new Error('PDF generator did not initialize.'));
+          script.onerror = () => reject(new Error('PDF generator could not be loaded.'));
+          document.head.appendChild(script);
+        }).catch(err => {
+          jsPdfScriptPromise = null;
+          throw err;
+        });
+      }
+      return jsPdfScriptPromise;
+    }
+
     function downloadPdfInvoice() {
       if (!window.jspdf || !window.jspdf.jsPDF) {
-        showAlert("PDF Tool Loading", "Document generator is initializing. Please try again in a moment.");
+        loadJsPdfScript()
+          .then(() => downloadPdfInvoice())
+          .catch(() => {
+            showAlert("PDF Tool Unavailable", "Could not load the Booking Proof PDF generator. Please check your connection and try again.", true);
+          });
         return;
       }
       const { jsPDF } = window.jspdf;
@@ -4605,7 +4730,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       newPgData.isFeatured = Boolean(featurePlan) || autoFreeFeatured;
       newPgData.featureDuration = featurePlan
         ? featurePlan.label
-        : (autoFreeFeatured ? 'Christmas & Launch Offer (Free Featured — First 20)' : 'None');
+        : (autoFreeFeatured ? 'New Year & Launch Offer (Free Featured — First 20)' : 'None');
       if (newPgData.attributes) {
         newPgData.attributes.isFeatured = newPgData.isFeatured;
         newPgData.attributes.featureDuration = newPgData.featureDuration;
@@ -5687,7 +5812,9 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       openModal('modal-admin-hide-reason');
     }
 
+    let adminHideInFlight = false;
     async function confirmAdminHideProperty() {
+      if (adminHideInFlight) return;
       listingMutationEpoch += 1;
       const pgId = state.targetHidePgId;
       const item = findPgById(pgId);
@@ -5697,58 +5824,75 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         return;
       }
 
-      const reasonSelect = document.getElementById('adm-hide-select-reason');
-      const reasonTitle = reasonSelect ? reasonSelect.value : 'Property details require correction';
-      const reasonDetail = document.getElementById('adm-hide-detail-reason')?.value?.trim() || '';
+      adminHideInFlight = true;
+      const confirmBtn = document.querySelector('#modal-admin-hide-reason .btn-danger');
+      if (confirmBtn) confirmBtn.disabled = true;
 
-      const fullReason = reasonDetail ? `${reasonTitle}: ${reasonDetail}` : reasonTitle;
+      try {
+        const reasonSelect = document.getElementById('adm-hide-select-reason');
+        const reasonTitle = reasonSelect ? reasonSelect.value : 'Property details require correction';
+        const reasonDetail = document.getElementById('adm-hide-detail-reason')?.value?.trim() || '';
 
-      item.visibleOnPortal = false;
-      item.status = 'hidden';
-      syncOwnerListingsCache(item, pgId);
+        const fullReason = reasonDetail ? `${reasonTitle}: ${reasonDetail}` : reasonTitle;
 
-      let hideNotif = null;
-      // Send moderation notification directly to respective owner
-      if (item.ownerId) {
-        hideNotif = {
-          id: Date.now(),
-          recipient: item.ownerId,
-          targetRole: 'owner',
-          title: `⚠️ Action Required: "${item.title}" Hidden by Admin`,
-          msg: `Your property listing "${item.title}" has been hidden from live resident search. Reason: ${fullReason}. Please update the property details to request re-activation.`,
-          date: new Date().toISOString().split('T')[0],
-          isWarning: true
-        };
-        state.notifications.unshift(hideNotif);
+        item.visibleOnPortal = false;
+        item.status = 'hidden';
+        item.hideReason = fullReason;
+        if (item.attributes && typeof item.attributes === 'object') {
+          item.attributes.hideReason = fullReason;
+        }
+        syncOwnerListingsCache(item, pgId);
+
+        let hideNotif = null;
+        if (item.ownerId) {
+          hideNotif = {
+            id: Date.now(),
+            recipient: item.ownerId,
+            targetRole: 'owner',
+            title: `⚠️ Action Required: "${item.title}" Hidden by Admin`,
+            msg: `Your property listing "${item.title}" has been hidden from live resident search. Reason: ${fullReason}. Please update the property details to request re-activation.`,
+            date: new Date().toISOString().split('T')[0],
+            isWarning: true
+          };
+          state.notifications.unshift(hideNotif);
+        }
+
+        if (isSupabaseConfigured()) {
+          try {
+            await supabaseClient.from('listings').update({ status: 'hidden' }).eq('id', pgId);
+          } catch (_) {}
+        }
+
+        await syncDb('admin_moderate_listing', {
+          adminEmail: getAccountIdentity(state.currentUser),
+          listingId: pgId,
+          status: 'hidden',
+          visibleOnPortal: false,
+          reason: fullReason,
+          notification: hideNotif
+        });
+
+        closeModal('modal-admin-hide-reason');
+        saveState();
+        renderAdminPgs();
+        void loadAdminOwnerApplications();
+        renderOwnerDashboard();
+        renderUserPortal();
+        updateHeroStats();
+        updateNotificationsUI();
+        showAlert("Listing Hidden & Owner Notified", `"${item.title}" is now hidden. An actionable notification with your feedback has been sent to ${item.ownerId}.`);
+      } finally {
+        adminHideInFlight = false;
+        if (confirmBtn) confirmBtn.disabled = false;
       }
-
-      if (isSupabaseConfigured()) {
-        try {
-          await supabaseClient.from('listings').update({ status: 'hidden' }).eq('id', pgId);
-        } catch (_) {}
-      }
-
-      await syncDb('admin_moderate_listing', {
-        adminEmail: getAccountIdentity(state.currentUser),
-        listingId: pgId,
-        status: 'hidden',
-        visibleOnPortal: false,
-        reason: fullReason,
-        notification: hideNotif
-      });
-
-      closeModal('modal-admin-hide-reason');
-      saveState();
-      renderAdminPgs();
-      void loadAdminOwnerApplications();
-      renderOwnerDashboard();
-      renderUserPortal();
-      updateHeroStats();
-      updateNotificationsUI();
-      showAlert("Listing Hidden & Owner Notified", `"${item.title}" is now hidden. An actionable notification with your feedback has been sent to ${item.ownerId}.`);
     }
 
+    const adminApproveInFlightIds = new Set();
     async function adminShowProperty(pgId) {
+      const lockKey = String(pgId || '');
+      if (adminApproveInFlightIds.has(lockKey)) return;
+      adminApproveInFlightIds.add(lockKey);
+      try {
       listingMutationEpoch += 1;
       const item = findPgById(pgId);
       if (!item) {
@@ -5846,6 +5990,9 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       updateHeroStats();
       updateNotificationsUI();
       showAlert("Listing Approved & Live", `"${item.title}" has been approved and published live on the Users page. The owner (${item.ownerId}) has received an approval notification.`);
+      } finally {
+        adminApproveInFlightIds.delete(lockKey);
+      }
     }
 
     // ADMIN CONSOLE TAB SWITCHING
@@ -6664,9 +6811,9 @@ import { supabase, supabaseConfigured } from "./supabase.js";
             </div>
           `;
         } else if (addonAmount > 0) {
-          breakdownEl.innerHTML = `<p style="font-size:0.8rem; color:var(--muted);">Listing plan (Christmas &amp; Launch Offer): ₹${baseAmount.toLocaleString('en-IN')} &nbsp; + &nbsp; Feature On add-on: ₹${addonAmount.toLocaleString('en-IN')}</p>`;
+          breakdownEl.innerHTML = `<p style="font-size:0.8rem; color:var(--muted);">Listing plan (New Year &amp; Launch Offer): ₹${baseAmount.toLocaleString('en-IN')} &nbsp; + &nbsp; Feature On add-on: ₹${addonAmount.toLocaleString('en-IN')}</p>`;
         } else if (config.category === 'owner') {
-          breakdownEl.innerHTML = `<p style="font-size:0.8rem; color:#047857; font-weight:600;">Christmas &amp; Launch Offer: ₹${baseAmount.toLocaleString('en-IN')}</p>`;
+          breakdownEl.innerHTML = `<p style="font-size:0.8rem; color:#047857; font-weight:600;">New Year &amp; Launch Offer: ₹${baseAmount.toLocaleString('en-IN')}</p>`;
         } else {
           breakdownEl.innerHTML = '';
         }
@@ -7151,7 +7298,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
         const termsEl = document.getElementById('resident-terms-accepted');
         if (termsEl) termsEl.checked = false;
       }
-      lucide.createIcons();
+      refreshLucideIcons();
     }
 
     function openOwnerLoginPage() {
@@ -7883,7 +8030,7 @@ import { supabase, supabaseConfigured } from "./supabase.js";
       toggle.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
       toggle.title = isHidden ? 'Hide password' : 'Show password';
       toggle.innerHTML = `<i data-lucide="${isHidden ? 'eye-off' : 'eye'}"></i>`;
-      lucide.createIcons();
+      refreshLucideIcons();
     }
 
     async function handleLoginSubmit(e, termsAlreadyAccepted = false) {
